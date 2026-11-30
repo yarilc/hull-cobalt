@@ -16,7 +16,8 @@ guard_environment=()
 project_mode=ro
 shared=(test_reference_copy test_alignment test_launcher test_agent_profile test_network_policy test_mux test_tls_client_hello
     test_tls_proxy test_platform test_qualification test_guard test_session test_network_feasibility
-    test_engine test_toolchains test_windows_bootstrap test_windows_enter test_image_pins)
+    test_engine test_toolchains test_windows_bootstrap test_windows_enter test_image_pins
+    test_dependency_mirror test_mirror_profiles)
 case "${1:-}" in
     # The shared launcher tests and this wrapper's own: test_launcher.py, test_wrapper.py.
     --wrapper) pattern='test_[lw][ar][au]*.py' ;;

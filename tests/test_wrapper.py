@@ -170,7 +170,7 @@ class WrapperTests(unittest.TestCase):
 
 
 class RestrictedTests(WrapperTests):
-    """Offline and provider sessions through a synthetic installation (argument instrumentation only)."""
+    """Inspect restricted launch arguments through a synthetic installation."""
     def setUp(self):
         super().setUp()
         self.wrapper = synthetic_install(self.base, ROOT, WRAPPER.name)
@@ -187,6 +187,11 @@ class RestrictedTests(WrapperTests):
         return self.run_wrapper(*args, wrapper=self.wrapper, ANTIGRAVITY_CONTAINER_NETWORK='offline',
                                 **(self.restricted | env))
 
+    def run_mirror(self, *args, **env):
+        return self.run_wrapper(*args, wrapper=self.wrapper, ANTIGRAVITY_CONTAINER_NETWORK='mirror',
+                                ANTIGRAVITY_CONTAINER_NETWORK_RUNTIME_DIR=str(self.runtime),
+                                ANTIGRAVITY_CONTAINER_EGRESS_IMAGE='sha256:' + 'e' * 64, **(self.restricted | env))
+
     def run_provider(self, *args, profile='gemini-api', **env):
         return self.run_wrapper(*args, wrapper=self.wrapper, ANTIGRAVITY_CONTAINER_NETWORK='provider',
                                 ANTIGRAVITY_CONTAINER_NETWORK_PROFILE=profile,
@@ -194,18 +199,24 @@ class RestrictedTests(WrapperTests):
                                 ANTIGRAVITY_CONTAINER_NETWORK_RUNTIME_DIR=str(self.runtime),
                                 ANTIGRAVITY_CONTAINER_EGRESS_IMAGE='sha256:' + 'e' * 64, **(self.restricted | env))
 
-    def tail(self, create):
-        """The application after the guard's mode separator and, in provider mode, the relay."""
+    def tail(self, create, relay_mode=None):
+        """Check the relay prefix and return the application after the guard's mode separator."""
         command = create[create.index('--') + 1:]
-        return command[len(RELAY):] if command[:len(RELAY)] == RELAY else command
+        prefix = RELAY + [relay_mode] if relay_mode else []
+        self.assertEqual(command[:len(prefix)], prefix)
+        return command[len(prefix):]
+
+    def restricted_modes(self):
+        return ((self.run_offline, None), (self.run_mirror, '--mirror-only'),
+                (self.run_provider, '--mirror-with-provider'))
 
     def test_restricted_application_is_the_entrypoint(self):
-        for run, yolo in itertools.product((self.run_offline, self.run_provider), ('', '1')):
+        for (run, relay_mode), yolo in itertools.product(self.restricted_modes(), ('', '1')):
             with self.subTest(mode=run.__name__, yolo=yolo):
                 result = run('-p', 'hello world', '', ANTIGRAVITY_YOLO=yolo)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 create = self.agent_create()
-                self.assertEqual(self.tail(create), [EXEC, *([BYPASS] if yolo else []), '-p', 'hello world', ''])
+                self.assertEqual(self.tail(create, relay_mode), [EXEC, *([BYPASS] if yolo else []), '-p', 'hello world', ''])
                 self.assertIn('AGY_CLI_DISABLE_AUTO_UPDATE=true', self.environment(create))
 
     def test_offline_forwards_no_api_key_by_default(self):
@@ -245,12 +256,12 @@ class RestrictedTests(WrapperTests):
         self.assertIn('GEMINI_API_KEY', result.stderr)
 
     def test_restricted_shell_receives_no_agent_arguments(self):
-        for run in (self.run_offline, self.run_provider):
+        for run, relay_mode in self.restricted_modes():
             with self.subTest(mode=run.__name__):
                 result = run('--container-shell', '-c', 'echo ok', ANTIGRAVITY_YOLO='1')
                 self.assertEqual(result.returncode, 0, result.stderr)
                 create = self.agent_create()
-                self.assertEqual(self.tail(create), ['/bin/bash', '-c', 'echo ok'])
+                self.assertEqual(self.tail(create, relay_mode), ['/bin/bash', '-c', 'echo ok'])
                 self.assertNotIn(BYPASS, create)
 
     def test_qualification_probe_receives_no_agent_arguments(self):

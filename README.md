@@ -6,8 +6,8 @@ container. The wrapper follows the workflow of
 [codex-container](https://github.com/yarilc/codex-container).
 
 The default session exposes the current project and the host's `~/.gemini`
-below an ephemeral home. A launch runs in one network mode: `provider` (the
-default, with an exact-destination egress proxy), `offline` or `unrestricted`.
+below an ephemeral home. The network modes are `provider` (the default),
+`offline`, `mirror` and `unrestricted`.
 Sessions use a private container engine when the toolchain library holds images.
 
 ## Requirements
@@ -15,7 +15,7 @@ Sessions use a private container engine when the toolchain library holds images.
 The host needs Linux, Bash 4.3+, Podman with a rootless engine, and standard
 utilities (`id`, `readlink`, `dirname`, `mkdir`, `sed`, `stat`, `mktemp`, and coreutils `timeout`). No host Node,
 Google CLI, browser service, or keyring service is required. The restricted
-modes (`offline`, `provider`) also need host Python 3, a same-host rootless
+modes (`offline`, `mirror`, `provider`) also need host Python 3, a same-host rootless
 Podman 4.9 or later Unix service with Netavark, and Landlock ABI 3 or later;
 see [Network modes](#network-modes). Network access is needed to build the
 image, sign in, and contact model services.
@@ -47,7 +47,7 @@ podman run --rm docker.io/library/alpine:latest id
 The first command must print `true`; the second must successfully start a
 container. Root inside that container is normal for rootless Podman.
 
-Offline and provider launches need a same-host rootless Unix service. Guided
+Restricted launches need a same-host rootless Unix service. Guided
 setup verifies or prepares it. A local rootless engine is sufficient for
 unrestricted launches. The default launch socket is
 `${XDG_RUNTIME_DIR:-/run/user/<uid>}/podman/podman.sock`. An explicit same-host
@@ -213,7 +213,7 @@ The session receives `USER`, `EDITOR=nano`, `VISUAL=nano`,
 `LC_ALL` when set; `DBUS_SESSION_BUS_ADDRESS` is removed. Unrestricted sessions
 also receive `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` and their
 lowercase forms, run with `--init`, and see their container name as
-`CONTAINER_NAME`. In offline and provider sessions the confined guard plays the
+`CONTAINER_NAME`. In restricted sessions the confined guard plays the
 role of `--init`: Ctrl+C and the shutdown signals reach `agy`, and the session
 ends with its status. `ANTIGRAVITY_CONTAINER_ENV_VARS` lists further host
 variable names (separated by whitespace) to forward by name, never by value; an
@@ -227,7 +227,8 @@ or in provider mode another profile's credential) are skipped with a notice.
 | --- | --- |
 | unset or empty | `provider`; without setup's saved provider settings the launch stops with setup guidance |
 | `offline` | Own loopback, pipes and connected socket pairs only |
-| `provider` | As offline, plus one channel to an exact-destination proxy |
+| `mirror` | Read-only access to approved dependency repositories through the confined loopback mirror |
+| `provider` | Exact-destination CONNECT proxy and access to active read-only dependency mirror routes, through one confined channel |
 | `unrestricted` (explicit only) | Ordinary networking |
 
 Restricted modes run a native guard (Landlock plus seccomp) as the first
@@ -245,10 +246,11 @@ ANTIGRAVITY_CONTAINER_MAINTENANCE=1 podman build --tag localhost/antigravity-egr
 ANTIGRAVITY_CONTAINER_NETWORK=offline ./antigravity-container.sh --container-qualify
 ```
 
-Provider mode also needs `ANTIGRAVITY_CONTAINER_NETWORK_PROFILE`,
-`ANTIGRAVITY_CONTAINER_NETWORK_POLICY` (normally `agent/policies/default.json`),
-a private native `ANTIGRAVITY_CONTAINER_NETWORK_RUNTIME_DIR` and the immutable
-`ANTIGRAVITY_CONTAINER_EGRESS_IMAGE`, and its own qualification:
+Mirror and provider modes each need a private native
+`ANTIGRAVITY_CONTAINER_NETWORK_RUNTIME_DIR`, an immutable
+`ANTIGRAVITY_CONTAINER_EGRESS_IMAGE` and current qualification for the chosen
+mode. Provider mode also requires `ANTIGRAVITY_CONTAINER_NETWORK_PROFILE` and
+`ANTIGRAVITY_CONTAINER_NETWORK_POLICY` (normally `agent/policies/default.json`).
 
 | Profile | Destinations | Credential |
 | --- | --- | --- |
@@ -257,7 +259,7 @@ a private native `ANTIGRAVITY_CONTAINER_NETWORK_RUNTIME_DIR` and the immutable
 
 Restricted sessions receive no host proxy or CA variable; provider mode forwards
 `GEMINI_API_KEY` by name only with `gemini-api`, never with `google-account` or an
-operator profile. Offline and unrestricted sessions get the key only when
+operator profile. Offline, mirror and unrestricted sessions get the key only when
 `ANTIGRAVITY_CONTAINER_ENV_VARS` lists it. `AGY_CLI_DISABLE_AUTO_UPDATE=true` is protected, and
 the proxy denies the update hosts. Telemetry (`play.googleapis.com`; the
 `telemetryEnabled` setting does not stop it on 1.5.3) is denied under
@@ -279,6 +281,33 @@ policy forces the gate on every launch. The shipped release acceptance
 inventory is empty, so installations report `locally-qualified`. The full
 contract is in [docs/network-contract.md](docs/network-contract.md), and the
 shared mechanism in [network/README.md](network/README.md).
+
+### Dependency mirror
+
+Choose `mirror` during `--container-setup` for approved dependency reads
+without provider authentication. A prepared `provider` session can use the
+same mirror routes alongside its CONNECT tunnels. The session reaches the mirror
+through `http://127.0.0.1:18081/mirror/`. The trusted service connects to
+approved upstreams over verified HTTPS. Those upstreams can see permitted
+request paths and timing. Use offline mode for a session with no external channel.
+
+Run the profile library commands from the host.
+
+```bash
+antigravity-container --container-mirror list
+antigravity-container --container-mirror add rocky9
+antigravity-container --container-mirror verify rocky9
+```
+
+The catalog also includes a release-specific `al2023` profile. The workspace
+can select installed profiles with `.sandbox-mirrors.json`, for example
+`{"profiles":["rocky9"]}`. Eligible default toolchains can name installed
+profiles in schema 2 recipes. See [Dependency mirror profiles](docs/setup.md#dependency-mirror-profiles)
+for custom imports, profile selection and DNF, Maven, PyPI, npm, Cargo and Go.
+
+When upgrading to `sandbox-ref-37`, rerun `--container-setup` and approve the
+image refresh so the egress proxy, runtime and guard use matching revisions and
+setup records fresh qualification.
 
 ### Keyring migration
 
@@ -436,7 +465,7 @@ leaves both connection variables absent.
 
 - **Network.** The engine shares the session's network namespace and egress
   boundary. Offline nested containers have no external path. Use library
-  images in offline and provider sessions. Unrestricted sessions can pull
+  images in restricted sessions. Unrestricted sessions can pull
   into ephemeral engine storage.
 - **Workspace.** Files written inside a nested workspace bind belong to the
   caller. Other bind sources refer to the engine filesystem. A session with
@@ -584,9 +613,10 @@ A recipe is a JSON file that the operator keeps and reviews:
   Point caches to `/tmp` with literal values. Recipes shared with other
   wrappers keep notes such as `GOTMPDIR` under the workspace, because `/tmp` is
   `noexec` in the wrappers that do not declare executable temporary storage.
-- **Dependency downloads** (Maven, npm, pip, Cargo, Go modules) need network
-  access that provider and offline modes do not grant. Provide dependencies in
-  the workspace, or use an unrestricted session.
+- **Dependency downloads** (Maven, npm, pip, Cargo, Go modules) can use an
+  approved repository in mirror or provider mode. Offline workflows use
+  dependencies supplied in the workspace or a registered toolchain. See
+  [Dependency mirror profiles](docs/setup.md#dependency-mirror-profiles).
 
 The shipped catalog contains `java21`, `maven3.9`, `go`, `node24`,
 `python3.13` and `rust`. Setup installs the catalog with the managed copy.
@@ -672,7 +702,7 @@ preferences and images are installed there, in
 `~/.local/lib/antigravity-container`. Its output leaves out the Linux shell
 guidance; the entry prints how to start sessions. Setup finds the machine's
 own Podman service, so it offers provider networking, the default, with the
-`account` or `gemini` method, and offline and unrestricted networking, as on
+`account` or `gemini` method, plus offline, mirror and unrestricted networking, as on
 Linux.
 
 With the `account` method, sign-in happens inside an interactive `agy`
@@ -730,11 +760,11 @@ process budget uses the process rlimit, as the launch notices state (see
 `agy`'s internal terminal sandbox was not measured in the machine. Omit
 `--sandbox` there as on Linux
 ([Known internal sandbox incompatibility](#known-internal-sandbox-incompatibility));
-in `offline` and `provider` the guard stops it anyway.
+in restricted modes the guard stops it anyway.
 
 | Variable | Meaning |
 | --- | --- |
-| `ANTIGRAVITY_CONTAINER_NETWORK` | `provider`, `offline` or `unrestricted` for one launch (default: the mode setup saved); a restricted mode needs a setup that prepared it |
+| `ANTIGRAVITY_CONTAINER_NETWORK` | `provider`, `offline`, `mirror` or `unrestricted` for one launch, with the saved mode as the default. A restricted mode needs a setup that prepared it. |
 | `ANTIGRAVITY_CONTAINER_WSL_DISTRO` | WSL distribution (default `podman-machine-default`) |
 | `ANTIGRAVITY_CONTAINER_WSL_USER` | user in the distribution (default `user`) |
 | `ANTIGRAVITY_CONTAINER_WSL_INSTALLATION` | absolute installation path in the distribution, when setup used another one |
@@ -825,6 +855,19 @@ machine share it. Recreating the machine removes the library.
 Drive-letter recipe paths and local archive paths in recipes translate to the
 corresponding machine mount, such as `/mnt/c/Work/recipes`. The command refuses
 UNC paths and drives the distribution cannot mount.
+
+### Dependency mirror on Windows
+
+Run `--container-setup` through the PowerShell entry and approve the image
+refresh when upgrading. Profiles are installed on native storage inside the
+Podman machine. Use a catalog name or a local drive path outside writable
+workspace, worktree, state and entry directories.
+
+```powershell
+.\antigravity-container.ps1 --container-mirror add al2023
+.\antigravity-container.ps1 --container-mirror add C:\Work\mirror-profiles\custom.json
+.\antigravity-container.ps1 --container-mirror verify al2023
+```
 
 ### Install as a command
 
@@ -1049,11 +1092,11 @@ deliberately; the wrapper then prints a warning.
 
 | Variable | Default |
 | --- | --- |
-| `ANTIGRAVITY_CONTAINER_NETWORK` | `provider` when unset or empty; `offline`, `provider` or `unrestricted` |
+| `ANTIGRAVITY_CONTAINER_NETWORK` | `offline`, `mirror`, `provider` or `unrestricted`. Unset or empty selects `provider`. |
 | `ANTIGRAVITY_CONTAINER_NETWORK_PROFILE` | provider only: `google-account` or `gemini-api` |
 | `ANTIGRAVITY_CONTAINER_NETWORK_POLICY` | provider only: absolute policy path |
-| `ANTIGRAVITY_CONTAINER_NETWORK_RUNTIME_DIR` | provider only: private native directory |
-| `ANTIGRAVITY_CONTAINER_EGRESS_IMAGE` | provider only: immutable proxy image ID or digest |
+| `ANTIGRAVITY_CONTAINER_NETWORK_RUNTIME_DIR` | Private native directory for `mirror` and `provider` |
+| `ANTIGRAVITY_CONTAINER_EGRESS_IMAGE` | Immutable proxy image ID or digest for `mirror` and `provider` |
 | `ANTIGRAVITY_CONTAINER_MAINTENANCE` | disabled; exact `1` authorizes builds and proxy pulls |
 | `ANTIGRAVITY_CONTAINER_IMAGE` | `localhost/antigravity-cli:latest` |
 | `ANTIGRAVITY_CONTAINER_STATE_DIR` | unset or empty: shared `~/.gemini`; a path: isolated home |
@@ -1128,7 +1171,7 @@ Sources: [Google quickstart](https://antigravity.google/docs/getting-started?tab
 
 `.containerignore` denies local build inputs by default. Only the root-level
 `Containerfile`, `container-entrypoint.sh` and `.containerignore`, plus
-`network/relay.py` and `network/mux.py`, are allowed. Unknown files, local configuration or credentials, state, and nested
+`network/relay.py`, `network/mux.py` and `network/revisions.py`, are allowed. Unknown files, local configuration or credentials, state, and nested
 directories stay excluded, including nested files with an allowed basename.
 These rules apply independently of `.gitignore` and whether a file is tracked.
 

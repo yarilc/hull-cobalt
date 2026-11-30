@@ -137,29 +137,31 @@ class RuntimeTests(unittest.TestCase):
         context = self.base / 'build-context'
         (context / 'network').mkdir(parents=True)
         # copy2 keeps the entrypoint's executable bit, which the image relies on.
-        for name in ('.containerignore', 'container-entrypoint.sh', 'network/relay.py', 'network/mux.py'):
+        for name in ('.containerignore', 'container-entrypoint.sh',
+                     'network/relay.py', 'network/mux.py', 'network/revisions.py'):
             shutil.copy2(ROOT / name, context / name)
         for name in ('unknown-file', '.env', '.gemini/settings.json', '.local/share/keyrings/token',
                      '.git/config', 'custom-private-state/credentials', '.test-state/token',
                      'keyring-session.sh', 'network/guard.c', 'network/bin/sandbox-egress-guard',
                      'nested/Containerfile', 'nested/container-entrypoint.sh', 'nested/relay.py',
-                     'nested/network/mux.py', 'nested/.containerignore', 'docs/readme'):
+                     'nested/network/mux.py', 'nested/network/revisions.py', 'nested/.containerignore', 'docs/readme'):
             p = context / name
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text('DUMMY-NOT-A-CREDENTIAL')
         (context / 'Containerfile').write_text(
             'FROM ' + IMAGE + '\n'
             'COPY container-entrypoint.sh /usr/local/bin/antigravity-entrypoint\n'
-            'COPY network/relay.py network/mux.py /antigravity-egress-probe/\n'
+            'COPY network/relay.py network/mux.py network/revisions.py /antigravity-egress-probe/\n'
             'COPY . /antigravity-build-context/\n'
             'RUN test -x /usr/local/bin/antigravity-entrypoint && '
             'cmp /usr/local/bin/antigravity-entrypoint /antigravity-build-context/container-entrypoint.sh && '
             'cmp /antigravity-egress-probe/relay.py /antigravity-build-context/network/relay.py && '
+            'cmp /antigravity-egress-probe/revisions.py /antigravity-build-context/network/revisions.py && '
             'python3 -c ' + shlex.quote(
                 "from pathlib import Path; found = {str(p.relative_to('/antigravity-build-context')) "
                 "for p in Path('/antigravity-build-context').rglob('*') if p.is_file()}; "
                 "assert found == {'Containerfile', '.containerignore', 'container-entrypoint.sh', "
-                "'network/relay.py', 'network/mux.py'}, found") + '\n')
+                "'network/relay.py', 'network/mux.py', 'network/revisions.py'}, found") + '\n')
         iid = self.base / 'fixture-image-id'
         try:
             result = subprocess.run(['podman', 'build', '--no-cache', '--iidfile', str(iid),
