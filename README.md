@@ -299,13 +299,17 @@ antigravity-container --container-mirror add rocky9
 antigravity-container --container-mirror verify rocky9
 ```
 
-The catalog also includes a release-specific `al2023` profile. The workspace
+The catalog also includes a release-specific `al2023` profile and four opt-in
+public language profiles: `maven-central`, `pypi`, `npm` and `crates-io`. Go
+modules use an operator profile with approved module prefixes and the
+`sum.golang.org` checksum database. The workspace
 can select installed profiles with `.sandbox-mirrors.json`, for example
 `{"profiles":["rocky9"]}`. Eligible default toolchains can name installed
 profiles in schema 2 recipes. See [Dependency mirror profiles](docs/setup.md#dependency-mirror-profiles)
-for custom imports, profile selection and DNF, Maven, PyPI, npm, Cargo and Go.
+for custom imports, profile selection, the Go profile example and DNF, Maven,
+PyPI, npm, Cargo and Go.
 
-When upgrading to `sandbox-ref-37`, rerun `--container-setup` and approve the
+When upgrading to `sandbox-ref-38`, rerun `--container-setup` and approve the
 image refresh so the egress proxy, runtime and guard use matching revisions and
 setup records fresh qualification.
 

@@ -1,5 +1,96 @@
 # Validation record
 
+## Adoption of `sandbox-ref-38`: 2026-11-30
+
+Copied from `sandbox-container` tag `sandbox-ref-38` (commit `8f5495a`):
+`network/mirror.py`, `network/mirror_policy.py`, `setup/common.py`,
+`setup/mirrors.py`, `setup/toolchain-catalog/go.json`,
+`setup/toolchain-catalog/maven3.9.json`, `setup/toolchain-catalog/node24.json`,
+`setup/toolchain-catalog/python3.13.json`, `setup/toolchain-catalog/rust.json`,
+`setup/toolchains.py`, `tests/test_dependency_mirror.py`,
+`tests/test_mirror_profiles.py`, `tests/test_toolchains.py`,
+`setup/mirror-catalog/crates-io.json`, `setup/mirror-catalog/maven-central.json`,
+`setup/mirror-catalog/npm.json` and `setup/mirror-catalog/pypi.json`.
+The `tests/test_reference_copy.py` manifest moved to the tag
+(`8f5495a6a12b4698e106ebdf0103dafed30811a4`).
+
+The propagation tool reported 13 modified and 4 added files, with no
+removals and nothing left unadopted. It also moved the tag references in
+`README.md`, `AGENTS.md`, `docs/setup.md` and `docs/network-contract.md`.
+Each rewritten statement still holds:
+
+- `network/revisions.py`, `network/mux.py`, the guard, the relay and the
+  proxy are unchanged in the range, so mux protocol 2 and guard revision
+  `abi3-seccomp-mux-v2` stay;
+- the proxy image and the qualification digests include the changed mirror
+  modules, so the upgrade note still requires an image refresh.
+
+No Antigravity code, build context, runner or wrapper test changed.
+`docs/setup.md` and `README.md` now document:
+
+- the Go `sumdb` origin, with a sample public Go profile;
+- the four opt-in language catalog profiles;
+- the `registries` warning rule;
+- refreshing installed catalog toolchains.
+
+The working session used:
+
+- WSL2 kernel `6.6.87.2-microsoft-standard-WSL2` and host Python 3.11.2;
+- Podman client 4.3.1, against a rootless Podman 6.2.0 server with Netavark
+  and `cgroupfs` at the session's TCP endpoint.
+
+The session itself runs in provider mode with the dependency mirror, so its
+relay holds `127.0.0.1:18081`. Containerized runs used UID 1000 on a private
+`0700` tmpfs, with `HOME` under it and `--network=none`.
+
+| Check | Working-session result |
+| --- | --- |
+| `tests.test_reference_copy`, `tests.test_alignment` and `tests.test_image_pins` on host Python 3.11.2 | 36 passed, including the tagged sibling comparison |
+| `tests.test_dependency_mirror` on host Python 3.11.2 | 27 passed in a private network namespace (`unshare -rn` with loopback up). The run included the Go `sumdb` and parent-probe transport case, dual-origin verification, and an `npm install` with the real npm 10.9.9 client from an empty cache. In the session's own network namespace, the npm case cannot bind `127.0.0.1:18081`, which the session relay holds, and the run then hangs on the readiness pipe. This failure is environmental. |
+| Mirror host command in a protected temporary release | Ran in `localhost/docgen:1.0.0` on a private tmpfs, because the session's `/claude-home` and `/tmp` fail the protected-path check (their owner is foreign). Help listed `--container-mirror`. `list` showed `al2023`, `crates-io`, `maven-central`, `npm`, `pypi` and `rocky9` as available. `add pypi` installed revision 1 with `default=no`, and `remove pypi` restored its catalog-only listing. |
+| Sample Go profile in `docs/setup.md` | The tagged `network/mirror_policy.py` parsed and accepted it. The same `sumdb` on an npm upstream is rejected with `sumdb requires a Go upstream`. |
+| Unit discovery in `localhost/docgen:1.0.0` on Python 3.12.3, in four shards | 644 ran: 551 passed, 91 skipped and 2 errors. Both errors are `test_alignment.LineEndings` cases that need `git`, which the image lacks; they passed on the host above. The image also lacks `npm`, and the modules' own skip conditions account for the skips. |
+| Rocky Linux 9 `c7307cfbcff9` host-side suites on Python 3.9.25, in two shards | 365 ran: 357 passed, 8 skipped and 0 failed. The run covered `test_mirror_profiles`, `test_toolchains`, `test_setup`, `test_setup_wrapper`, `test_session`, `test_agent_profile`, `test_platform`, `test_qualification`, `test_windows_bootstrap`, `test_windows_enter`, `test_wrapper`, `test_engine`, `test_tls_client_hello` and `test_image_pins`. `test_dependency_mirror` was limited to `RequestTests`, `UpstreamTests`, `VerifiedUpstreamTests` and `CacheTests`, because `ConfinedTransportTests` uses Python 3.11 `asyncio` APIs that only the runtime image provides. |
+| `bash tests/run-runtime.sh --shared` | Stopped at preflight with exit 1: `localhost/antigravity-cli:latest` is absent from the session's image store, and the session has no network to build it. The shared modules ran in the host and container sweeps above. |
+| `bash tests/run-runtime.sh --setup` | Stopped at preflight with exit 1 because the runtime image is missing. `test_setup` and `test_setup_wrapper` passed on Python 3.12.3 and 3.9.25. |
+| `bash tests/run-runtime.sh --setup-runtime` | Stopped at preflight with exit 1 because the runtime image is missing. The five opt-in real installation cases (`SANDBOX_RUNTIME_TESTS=1`) were discovered and skipped in the Python 3.12.3 sweep. |
+| `bash tests/run-runtime.sh --qualification` | Stopped at preflight with exit 1 because the runtime image is missing; `localhost/antigravity-guard-toolchain:development` is also absent. `test_qualification` passed on Python 3.12.3 and 3.9.25. |
+| Pinned ShellCheck and PSScriptAnalyzer | Unavailable: the analyzer images are absent from the session's image store. `bash -n` passed for all 14 tracked Bash scripts. This adoption changes no shell or PowerShell file. |
+| OpenSpec and whitespace | `openspec validate adopt-sandbox-ref-38 --strict` and `git diff --check` passed. A sync projection with `openspec archive --yes` in a scratch copy modified three `dependency-mirror` and three `toolchain-library` requirements, kept every scenario and Purpose, and validated all 15 specs. The strict canonical findings fell from 25 to 24. |
+
+The reference's validation record for `sandbox-ref-38` reports a live
+Windows 11 Podman Machine run at `c140b41`:
+
+- `--container-install` rebuilt the proxy image with the updated mirror
+  modules;
+- `--container-mirror verify go-public` probed both `proxy.golang.org` and
+  `sum.golang.org`;
+- in a `mirror` session, `go get github.com/google/uuid` downloaded the
+  module and verified its checksum;
+- `go get github.com/pkg/errors` failed closed with HTTP `403`.
+
+These runs cover the reference release, not Antigravity.
+
+Follow-up after closure
+
+- Refresh Antigravity's setup images on WSL or native Linux. Then run these
+  from `sandbox-container`:
+  - `bash tools/adoption-run.sh ../antigravity-container sandbox-ref-37 sandbox-ref-38`;
+  - `bash tools/mirror-validate.sh ../antigravity-container`, including the
+    live `go get` with `GOSUMDB=sum.golang.org` and provider plus
+    `/mirror/` coexistence;
+  - `bash tools/shellcheck.sh ../antigravity-container`;
+  - `bash tools/powershell.sh ../antigravity-container`.
+
+  All pending.
+- On Windows, run `.\antigravity-container.ps1 --container-install` and
+  `--container-setup` with the image refresh, then
+  `.\tools\mirror-validate.ps1 -Checkout <Windows checkout>` on Windows
+  PowerShell 5.1 and PowerShell 7: pending.
+- After merge, copy Antigravity's parity row to the reference and the
+  sibling wrappers. The `sandbox-ref-37` host follow-ups below remain
+  pending. Track any defect found in a separate change.
+
 ## Adoption of `sandbox-ref-37` (2026-11-30)
 
 Antigravity's manifest now pins `sandbox-container` at

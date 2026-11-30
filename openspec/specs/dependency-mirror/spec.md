@@ -8,12 +8,17 @@ while retaining operator control of destinations and client package verification
 ## Requirements
 
 ### Requirement: Operator-managed mirror library
-The host SHALL provide `--container-mirror add <catalog-name|file>`, `list`, `remove <name>` and `verify [<name>]` through each wrapper. The private shared library SHALL store only validated, versioned profiles on protected native storage. The protected release SHALL supply the public catalog. Profiles SHALL identify named upstreams by ecosystem and approved HTTPS base URL. Host verification SHALL work on Python 3.9+ and report probe failures, including timeouts, cleanly.
+The host SHALL provide `--container-mirror` `add`, `list`, `remove` and `verify` through each wrapper. The private library SHALL store validated, versioned profiles on protected native storage. The release catalog SHALL supply reviewed public RPM and opt-in language profiles (`rocky9`, `al2023`, `maven-central`, `pypi`, `npm`, `crates-io`). Go upstreams MAY declare an HTTPS `sumdb` origin. Verification SHALL work on Python 3.9+ and check configured `sumdb` origins.
 
 #### Scenario: Catalog profile
 - **WHEN** the operator adds a name available in the protected catalog
 - **THEN** the profile becomes installed and `list` displays its name, revision and default status
 - **AND** `list` identifies other available catalog entries
+
+#### Scenario: Reviewed public language catalog profiles
+- **WHEN** the operator lists or installs `maven-central`, `pypi`, `npm`, or `crates-io` from the release catalog
+- **THEN** each profile installs with `default: false` and reviewed public HTTPS origins (including split `artifact_bases` for `pypi` and `crates-io`, and a small `probe_path` for `npm`)
+- **AND** no catalog profile declares LAN `addresses` or wildcard Go `module_prefixes`
 
 #### Scenario: Operator profile file
 - **WHEN** the operator adds a well-formed profile file outside the writable mounts of the workspace and state, including a widened worktree scope
@@ -30,6 +35,11 @@ The host SHALL provide `--container-mirror add <catalog-name|file>`, `list`, `re
 - **THEN** the profile records the prefix and its own address policy
 - **AND** the mirror authorizes package reads only on that prefix's supported artifact routes
 
+#### Scenario: Go upstream declares a separate checksum database origin
+- **WHEN** a Go operator profile declares `sumdb` with an HTTPS `base_url` (and optional LAN `addresses`)
+- **THEN** validation normalizes the HTTPS prefix under the same credential-free and address-scope rules and rejects `sumdb` on non-Go ecosystems
+- **AND** `--container-mirror verify` probes both the primary Go module index and `sumdb` `latest` tree head
+
 #### Scenario: Invalid or writable profile source
 - **WHEN** a profile is malformed, mentions an unsupported ecosystem, contains credentials, or resolves into a writable mount
 - **THEN** the command reports the cause without any fetch or partial library update
@@ -45,16 +55,20 @@ The host SHALL provide `--container-mirror add <catalog-name|file>`, `list`, `re
 - **AND** if an upstream probe times out, the command prints `<profile> <upstream> failed upstream unavailable` and returns exit status `1` instead of raising an uncaught `asyncio.TimeoutError`
 
 ### Requirement: Launch-time mirror profile selection
-In mirror-enabled modes, the launcher SHALL resolve installed default profiles and installed profiles named by `.sandbox-mirrors.json` or eligible default toolchains. The workspace file SHALL have bounded size and exactly one `profiles` array of names. The launcher SHALL validate and snapshot the effective profiles before starting the session.
+In mirror-enabled modes, the launcher SHALL resolve installed default profiles and installed profiles named by `.sandbox-mirrors.json` or eligible default toolchains. The workspace file SHALL have bounded size and one `profiles` array. Uninstalled names in `.sandbox-mirrors.json` SHALL warn and be omitted, while uninstalled names declared only by toolchain `registries` SHALL be omitted silently. The launcher SHALL validate and snapshot effective profiles before launch.
 
 #### Scenario: Project selection by name
 - **WHEN** the workspace requests a profile that is installed but not a default
 - **THEN** the profile is active for that launch and startup reports its name and revision
 
 #### Scenario: Unknown or malformed selection
-- **WHEN** a selection names an uninstalled profile
+- **WHEN** `.sandbox-mirrors.json` names an uninstalled profile
 - **THEN** the launcher warns and omits that name
 - **AND** a malformed or oversized selection, duplicate JSON keys or a selection file outside the workspace fails mirror-enabled startup with a concise diagnostic
+
+#### Scenario: Uninstalled toolchain registry suggestion
+- **WHEN** an eligible default toolchain declares a profile name in `registries` that is not installed in the operator's mirror library and is not requested by `.sandbox-mirrors.json`
+- **THEN** the launcher omits that name without printing a missing-profile warning and continues starting the session
 
 #### Scenario: Snapshot isolation
 - **WHEN** the workspace selection, the toolchain library or the installed profiles change after launch
@@ -149,12 +163,22 @@ The launcher SHALL provide Cargo source replacement settings for an active appro
 - **THEN** index entries and crate downloads flow through the mirror and the original checksum remains verifiable
 
 ### Requirement: Go proxy requests limited to approved modules
-Go client settings SHALL select an approved mirror route as the sole `GOPROXY` and preserve checksum database verification. For upstreams capable of fetching modules on demand, the mirror SHALL require explicitly approved module prefixes and apply them on path segment boundaries to module and checksum lookups.
+Go client settings SHALL set an approved mirror route as the sole `GOPROXY` and preserve checksum verification. Go upstreams SHALL require approved `module_prefixes` enforced on path-segment boundaries for module and checksum lookups. With a separate `sumdb` origin, the mirror SHALL answer `/sumdb/sum.golang.org/supported` locally with HTTP `200` and proxy approved `sumdb` paths there. Strict-ancestor `@v/list` and `@latest` probes SHALL return local HTTP `404`.
 
 #### Scenario: Approved module with checksum verification
 - **WHEN** Go resolves an approved module using the generated settings
 - **THEN** the version, module objects and required checksum data are available on approved routes and client verification remains enabled
 
+#### Scenario: Separate checksum database origin for public Go proxy
+- **WHEN** a Go upstream configures `base_url` as `https://proxy.golang.org/` and `sumdb.base_url` as `https://sum.golang.org/`
+- **THEN** `/sumdb/sum.golang.org/supported` returns HTTP `200` locally without contacting `proxy.golang.org`
+- **AND** `/sumdb/sum.golang.org/latest`, `/sumdb/sum.golang.org/lookup/<approved-module>@<version>`, and `/sumdb/sum.golang.org/tile/...` forward over verified HTTPS to `https://sum.golang.org/` while unapproved module lookups remain rejected with HTTP `403`
+
+#### Scenario: Parent-prefix discovery probe under a narrow module prefix
+- **WHEN** Go sends a `@v/list` or `@latest` probe for a strict path-segment ancestor of an approved `module_prefixes` entry (for example `golang.org/x/@v/list` or `golang.org/@v/list` when `golang.org/x/text` is approved)
+- **THEN** the mirror returns HTTP `404` locally without contacting any upstream so Go continues resolving the approved child module
+- **AND** `.info`, `.mod`, `.zip`, and `sumdb/lookup` requests for that ancestor path remain rejected with HTTP `403`
+
 #### Scenario: Unapproved module lookup
-- **WHEN** a module or a checksum lookup falls outside the approved module prefixes
+- **WHEN** a module or a checksum lookup falls outside the approved module prefixes (and is not a strict-ancestor discovery probe)
 - **THEN** the mirror rejects the lookup before an upstream request and the client configuration provides no direct fallback
