@@ -1,13 +1,14 @@
 # Interactive sandbox setup
 
 The durable contract is [container-setup](../openspec/specs/container-setup/spec.md).
-It is copied unchanged from `sandbox-container` at tag `sandbox-ref-36`
+It is copied unchanged from `sandbox-container` at tag `sandbox-ref-37`
 (`setup/`); Antigravity values come from `agent/profile.json`. The archived change
 `openspec/changes/archive/<date>-add-container-setup/` retains the design, tasks
 and delta specifications.
 
-Rerun `--container-setup` after upgrading to prepare the session engine,
-refresh qualification and migrate the saved preferences. The operator
+Rerun `--container-setup` after upgrading and approve image refresh to prepare
+the matching runtime, proxy, guard and session engine and renew qualification.
+The Windows entry runs the same setup inside the Podman machine. The operator
 manages file and image toolchains on the host with `--container-toolchain`.
 Setup installs the reviewed catalog and re-verifies installed toolchains
 whose recorded base differs from the prepared runtime image. A failed
@@ -24,7 +25,7 @@ available through `--container-help` without loading preferences or using Podman
 
 ## Choices and preparation
 
-The prompts cover network access, the authentication method for online use,
+The prompts cover network access, the authentication method when applicable,
 shared or fresh isolated state, permission bypass, worktree scope, host
 CA trust, installation/command paths and the Podman endpoint. The method
 `account` selects the protected `google-account` profile and `gemini` selects
@@ -45,8 +46,8 @@ also use Gemini CLI, choose `isolated`**; its default directory is
 The permission-bypass question saves `ANTIGRAVITY_YOLO=0` or `1`; `1` adds
 `agy --dangerously-skip-permissions` to every managed `agy` launch.
 Accept defaults with Enter; invalid choices are requested again. Existing saved
-choices are offered for review on rerun, including a previously selected offline
-mode. The managed launcher applies the saved network choice. A direct
+choices are offered for review on rerun, including a previously selected
+offline or mirror mode. The managed launcher applies the saved network choice. A direct
 invocation with `ANTIGRAVITY_CONTAINER_NETWORK` unset or empty selects `provider`;
 without a protected installation or the saved provider settings it stops with
 setup guidance before engine queries or state creation. Setup is never started
@@ -54,7 +55,7 @@ automatically. An explicit empty network override on a managed invocation also
 selects `provider`, never the saved mode; remove the override to use the saved
 choice. Offline mode cannot reach any model provider.
 
-Offline and provider networking need a same-host Unix
+Offline, mirror and provider networking need a same-host Unix
 Podman service. Before the network question, setup checks, without changing
 anything, whether a service answers at `CONTAINER_HOST`, at the saved endpoint
 or at the default endpoint. It also checks whether a usable systemd user manager
@@ -71,8 +72,8 @@ succeeds, setup offers only unrestricted networking:
 - it saves the local engine as the launch endpoint;
 - it skips the endpoint question.
 
-A saved offline or provider mode is never changed silently: setup states that
-it cannot be kept and asks for the same confirmation. Declining ends setup
+Setup explains why the saved restricted mode is unavailable and asks for
+the same confirmation before changing it. Declining ends setup
 without changes. To keep a restricted mode, make a service available first,
 then rerun setup:
 
@@ -147,6 +148,12 @@ memory for the current run. Only offline mode removes
 this channel; see
 [Residual exfiltration](network-contract.md#residual-exfiltration-to-allowed-services).
 
+When you select mirror mode, setup asks you to acknowledge that approved
+upstreams can observe the requested paths and timing. Declining returns to the
+network choice before preparation. Mirror mode needs a private egress runtime
+directory and skips provider policy and authentication questions. Provider
+mode can use active mirror profiles alongside CONNECT.
+
 The candidate image and protected release must both implement
 `tls-clienthello-sni-v2`; missing/old enforcement identity fails readiness before
 agent startup and candidate activation. Deploy matching code and image together.
@@ -166,10 +173,10 @@ Fix those host prerequisites separately. Setup never installs host packages,
 uses sudo, edits subordinate-ID mappings, enables lingering, changes WSL init,
 disables security policy or silently selects unrestricted networking.
 
-Every agent container, in every mode, and every provider proxy drops all
+Every agent container, in every mode, and every mirror or provider proxy drops all
 capabilities and enables no-new-privileges. Setup smoke verifies zero capability
 sets, no-new-privileges and the effective agent `memory.max`, `pids.max` and
-`cpu.max` in every mode. Provider proxies additionally receive 256 MiB and 128
+`cpu.max` in every mode. Egress proxies additionally receive 256 MiB and 128
 processes.
 Setup adapts to the cgroup v2 controllers the rootless engine delegates
 (`podman info --format '{{.Host.CgroupControllers}}'`). Reported controllers
@@ -189,7 +196,7 @@ not applied. Enforced budgets are still verified exactly, unenforced ones must
 be absent, and the enforced set and the process-budget mechanism are bound into
 restricted qualification. Without memory or process budgets an agent can
 exhaust host memory or processes for your user; without a CPU budget it can
-saturate every CPU. Provider proxy process budgets use the same fallback.
+saturate every CPU. Egress proxy process budgets use the same fallback.
 The installed wrapper verifies the effective limits and proxy hardening before
 its smoke agent starts. An ignored delegated limit or an incompatible image
 makes setup incomplete and preserves the previous working release. Setup never
@@ -211,12 +218,16 @@ and explicitly approve maintenance and image refresh so both the runtime and
 proxy images contain the same updated multiplex receiver. Install the matching
 protected release and let normal qualification regenerate reports for its changed
 code and immutable image identities; an old report must not be copied or reused.
-The guard ABI and mux wire version remain unchanged. Relaunch existing sessions:
-their preconnected channel cannot be repaired after closure. The optional
+That earlier fix retained the guard ABI and mux wire version. Relaunch a
+session if its preconnected channel has closed. The optional
 `bash tests/run-runtime.sh --guard-idle` check documented in `network/README.md`
 verifies reuse after a real 305-second pause without authentication. Rollback
 uses the retained last-working release and its normal qualification checks;
 the previous receiver still has the five-minute inactivity defect.
+
+`sandbox-ref-37` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
+Refresh the images and guard together using the new checkout's setup and let
+setup renew qualification before activation.
 
 Reports bind kernel/boot, ABI, engine/backend/security artifacts, protected code,
 immutable images, selected policy/profile, CA trust and hardening. Relevant changes
@@ -257,15 +268,16 @@ pinned `agy` release artifact and verifies its SHA-512; this traffic is host
 maintenance. `container-entrypoint.sh` is installed with the release because the
 profile lists it in `install.files`, and qualification binds it.
 
-Every mode needs a runtime image; restricted modes also need the static guard
-and its digest manifest. Provider additionally needs the immutable proxy image,
-selected policy and private egress runtime directory. Setup reuses inspected
+Every mode needs a runtime image and restricted modes also need the static
+guard and its digest manifest. Mirror and provider both need the immutable
+proxy image, protected mirror catalog and private egress runtime directory.
+Provider also needs the selected policy. Setup reuses inspected
 artifacts when suitable and prepares missing ones from the existing recipes.
 Compiler tools are installed only in the pinned toolchain image. Compilation
 uses that immutable image without networking. Failed recipe/package acquisition
 does not change pins automatically; resolve the reported maintenance stage and
-rerun. Unrestricted mode skips the guard/toolchain/proxy, and offline skips the
-provider proxy/authentication.
+rerun. Unrestricted mode skips the guard toolchain and proxy. Offline mode
+skips the proxy and provider authentication.
 
 Setup also prepares the private session engine image in every mode and
 records its immutable ID. It builds from the digest-pinned base in
@@ -277,6 +289,65 @@ qualification when the session uses the engine. Register library images with
 their enabled library contains images. See
 [Container tests](../README.md#container-tests) for the workspace and
 image-store boundaries and systemd prerequisites.
+
+### Dependency mirror profiles
+
+The host command `--container-mirror` accepts `list`,
+`add <catalog-name|profile.json>`, `remove <name>` and `verify [<name>]`.
+Verification probes the configured repositories with their trusted HTTPS
+and address policies and reports each upstream's result. The private library
+is shared across wrappers at `${XDG_DATA_HOME:-$HOME/.local/share}/sandbox-mirrors`
+on native Linux storage, including inside a Podman machine. The protected
+release supplies the catalog.
+
+A custom profile uses JSON with `schema: 1`, `name`, `revision`, a Boolean
+`default` and an `upstreams` array. Each upstream declares an `id`, an
+`ecosystem` and an HTTPS directory prefix in `base_url`. LAN repositories
+also declare approved IP `addresses`. Split repositories can supply multiple
+`artifact_bases`, each with its own HTTPS `base_url` and optional LAN address
+scope. Go upstreams declare `module_prefixes`. The profile carries routing
+information and requires credential-free upstream access.
+
+On Linux or WSL, keep operator profiles on protected native storage outside
+the workspace and state mounts, including the parent workspace selected by
+worktree scope. The PowerShell entry also accepts regular profile files on a
+local Windows drive, outside writable workspace, worktree, state and entry
+directories. The installed library stays on native storage in the machine.
+
+Mirror and provider sessions activate installed default profiles. Projects can
+name additional installed profiles in `.sandbox-mirrors.json` at the workspace
+root, using one array such as `{"profiles":["rocky9","al2023"]}`. Eligible
+default toolchains can append installed profiles through `registries` in a
+schema 2 recipe, including image-only recipes. The launcher deduplicates names,
+warns about unknown profiles and displays the active revisions. Changes apply
+to subsequent sessions.
+
+The mirror serves bodyless reads at `http://127.0.0.1:18081/mirror/` and
+uses verified HTTPS for the upstream hop. Approved repositories can observe
+the permitted request paths and timing.
+
+- **DNF** uses an approved mirror URL as `baseurl`, for example
+  `http://127.0.0.1:18081/mirror/rocky9/baseos/`. Keep `gpgcheck=1` and the
+  target's trusted signing key. Use `repo_gpgcheck=1` for a repository that
+  publishes signed metadata. The `al2023` catalog is specific to
+  Amazon Linux `2023.12.20261120` on x86_64. Its split RPM layout requires
+  appending the upstream `/al2023/core/guids/<guid>/x86_64/` base path to
+  the local `/mirror/al2023/core/` route. A nested container or build step
+  uses `--network=host` to reach the session's listener and can use already
+  registered images with `--pull=never`.
+- **Maven** uses the generated Maven 3.9 settings via `MAVEN_ARGS` or
+  `mvn --settings /opt/sandbox-egress/client/maven-settings.xml`.
+- **PyPI** uses the generated `PIP_INDEX_URL` for the local simple index.
+  Approve any separate distribution URLs in `artifact_bases`.
+- **npm** uses `npm_config_registry` with automatic audits disabled. Approve
+  separate tarball prefixes in `artifact_bases` and use a lockfile with
+  resolved URLs that match the approved mirror routes.
+- **Cargo** uses `cargo --config /opt/sandbox-egress/client/cargo.toml fetch`
+  with the approved sparse index and crate download prefix.
+- **Go** uses the configured `GOPROXY`, approved module prefixes and active
+  checksum verification. The upstream must serve the checksum database
+  protocol for public modules. Set `probe_path` on upstreams that need an
+  explicit approved index for verification.
 
 ## Managed installation and launch
 
@@ -474,7 +545,7 @@ Setup then works as on Linux:
   the state go to the distribution's native storage, at the default paths
   above;
 - setup finds the machine's own service at
-  `/run/user/<uid>/podman/podman.sock`, so it offers provider, offline and
+  `/run/user/<uid>/podman/podman.sock`, so it offers provider, offline, mirror and
   unrestricted networking, with provider and the `account` method as the
   default (see [Choices and preparation](#choices-and-preparation));
 - host CA trust offers the machine's system bundle. On a network that
@@ -505,6 +576,8 @@ drive-letter recipe path. A local archive path in the recipe can also use a
 Windows drive letter. Setup leaves managed state and credentials unchanged
 when it migrates the obsolete delegation setting. See
 [Toolchains on Windows](../README.md#toolchains-on-windows).
+Manage mirror profiles from the same entry with `--container-mirror`.
+See [Dependency mirror on Windows](../README.md#dependency-mirror-on-windows).
 
 ## Readiness and authentication
 
@@ -513,7 +586,7 @@ and CA settings, without credentials in its environment or a model request. It
 checks the `agy` executable and that `ANTIGRAVITY_CONTAINER_CONFIG_DIR` names a writable
 configuration directory (`/antigravity-home/.gemini`) in the session; restricted smoke also exercises enforced Unix
 socket denial, direct egress denial, own-loopback/pair compatibility and, for
-provider mode, the confined proxy deny path. ABI query success alone is not
+mirror and provider modes, the confined egress controls. ABI query success alone is not
 accepted. Failure prevents activation and returns nonzero.
 
 Completion distinguishes:
@@ -521,7 +594,7 @@ Completion distinguishes:
 | Result | Meaning |
 | --- | --- |
 | `Sandbox: ready`, authentication pending | Installation/smoke passed; login/key configuration still needs user action. Setup returns zero. |
-| `Sandbox: ready`, authentication not applicable | Offline sandbox is usable without provider authentication. |
+| `Sandbox: ready`, authentication not applicable | An offline or mirror sandbox is usable without provider authentication. |
 | setup incomplete | A prerequisite/preparation/smoke step failed. Setup returns nonzero and leaves the last activated release selected. |
 
 For the `account` method, `agy` has no login command: Google sign-in happens in
@@ -543,7 +616,7 @@ For the `gemini` method setup finishes with `Authentication pending. Supply
 GEMINI_API_KEY`. It does not collect or save the key and makes no model request.
 Provider launches forward the key only with the `gemini-api` profile, by name;
 select `modelProvider: gemini` in the Antigravity settings (see the README).
-Offline and unrestricted sessions forward no key unless
+Offline, mirror and unrestricted sessions forward no key unless
 `ANTIGRAVITY_CONTAINER_ENV_VARS=GEMINI_API_KEY` lists it.
 
 The wrapper reclassifies Podman 4.3's successful `Should restart: false` message
@@ -576,7 +649,7 @@ The `container-setup` requirement coverage is:
 | Requirement | Verification |
 | --- | --- |
 | Dedicated interactive setup invocation | PTY early-dispatch, mixed-argument/pipeline rejection and help precedence tests |
-| Workflow questionnaire with explicit defaults | Default/retry/conflict PTY checks; saved-choice rerun; real provider/offline/unrestricted paths |
+| Workflow questionnaire with explicit defaults | Default/retry/conflict PTY checks, saved-choice rerun and mirror acknowledgement |
 | Setup without a launch service offers only unrestricted networking | Probe order and user-manager unit tests; confirmed, declined and saved-offline questionnaires; real-wrapper PTY run with a failing `systemctl` |
 | Optional authority requires deliberate selection | Questionnaire, separate service confirmation and saved worktree and TTY checks |
 | Saved delegation preferences are migrated | Old schema migration and managed-launch refusal tests |
@@ -585,7 +658,7 @@ The `container-setup` requirement coverage is:
 | Reviewed setup mutations and maintenance | Declined plan has no filesystem/image mutation; scoped maintenance/environment tests |
 | Protected complete installation | Native manifest copy from Windows checkout; path/ancestor/overlap/state/privacy checks |
 | Installation inputs with carriage returns are refused | CRLF manifest input refused before a release exists, with the LF re-checkout command |
-| Mode-specific image and guard preparation | Inspection/recipe pin/build failure/guard preflight tests; real compilation and provider/offline/unrestricted smoke |
+| Mode-specific image and guard preparation | Inspection, recipe pin, build failure and guard preflight tests, with live smoke checks for the selected mode |
 | Persistent non-secret managed launch preferences | Schema/privacy/secret rejection, empty overrides, argv/stdin/cwd/TTY/status/signal and future-mount tests |
 | Credential-preserving authentication assistance | Synthetic empty-`login_args` session success/failure/cancellation, declined offer and absent-key cases; real setup transcripts with the offer declined and accepted (TUI quit without signing in); real sign-in operator-run |
 | Verified readiness with separate authentication status | Actual installed guard, proxy deny path, CA off/on, version/shell and explicit pending/not-applicable results |

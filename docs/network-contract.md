@@ -2,8 +2,8 @@
 
 Status: ported by the `add-network-egress` change.
 
-- Restricted modes are implemented and verified with synthetic and real
-  rootless runtime suites.
+- The validation record tracks synthetic and rootless runtime evidence for
+  each adoption.
 - The authenticated Google account and Gemini API-key checks are operator-run
   and recorded separately in [the validation record](validation.md).
 - Guided setup and the managed launcher (`add-container-setup`) are described in
@@ -18,7 +18,7 @@ in `openspec/specs/`.
 ## Reference and intentional differences
 
 The shared components are copied unchanged from `sandbox-container` at tag
-`sandbox-ref-36` (commit `ce2c9d28873838a4ac541da34edaf7d8b5264be4`):
+`sandbox-ref-37` (commit `be3756828e78aef03770ad8ad9d273051bfe2311`):
 
 - `network/` (except the build output `network/bin/`);
 - `setup/`;
@@ -42,7 +42,7 @@ Intentional differences are limited to per-agent files:
 | `antigravity-container.sh` | The shared thin entry script; only the wrapper name in its comment differs |
 | `agent/launcher.sh` | Antigravity profile values for the core; `ANTIGRAVITY_YOLO` → `--dangerously-skip-permissions`; restricted application `/usr/local/bin/antigravity-entrypoint` (`native.exec`); executable `/tmp` and home (`native.exec_tmp`); fixed `AGY_CLI_DISABLE_AUTO_UPDATE=true`, reserved for the forwarding list; no D-Bus session; `GEMINI_API_KEY` only with `gemini-api`; `container-entrypoint.sh` as installed file and build input |
 | `container-entrypoint.sh` | Help and version shortcut, scoped `SSH_CONNECTION` marker for the remote URL/code sign-in, `exec agy`; no keyring |
-| `Containerfile`, `.containerignore` | `agy` 1.5.3 from the pinned release artifact, no keyring packages; copies `network/relay.py` and `network/mux.py` |
+| `Containerfile`, `.containerignore` | `agy` 1.5.3 from the pinned release artifact, no keyring packages, and copies of `network/relay.py`, `network/mux.py` and `network/revisions.py` |
 | `tests/test_wrapper.py` (Antigravity's agent part), `test_setup_wrapper.py`, `test_runtime.py`, `test_network_runtime.py`, `network_tls_fixture.py`, `test_setup_runtime.py`, `run-runtime.sh`, `test_image_pins.py`, `image-smoke.sh`, `test_reference_copy.py` | Antigravity names, synthetic Gemini `streamGenerateContent` fixture, Google host inventories |
 
 As in the reference, an unset or empty state variable selects shared state.
@@ -53,7 +53,8 @@ As in the reference, an unset or empty state variable selects shared state.
 | --- | --- |
 | unset or empty | `provider` (Antigravity's default); `setup required:` guidance without a protected installation or the saved provider settings |
 | `offline` | Own loopback, pipes and connected socket pairs only |
-| `provider` | As offline, plus one preconnected channel to an exact-destination proxy |
+| `mirror` | Approved dependency routes through the confined read-only mirror |
+| `provider` | Approved CONNECT destinations and active dependency mirror routes through one preconnected channel |
 | `unrestricted` (explicit only) | Ordinary runtime networking |
 
 Unknown modes fail before image operations. Restricted failures never retry
@@ -78,6 +79,28 @@ on the host. See [Container tests](../README.md#container-tests).
 
 The guard replaces the image entrypoint and then runs
 `/usr/local/bin/antigravity-entrypoint`.
+
+## Dependency mirror
+
+The trusted service accepts bodyless `GET` and `HEAD` for approved routes
+under `http://127.0.0.1:18081/mirror/`. It connects to approved repository
+prefixes over verified HTTPS and omits client credentials. Approved upstreams
+can see request paths, allowed read headers and timing. Provider sessions keep
+their end-to-end CONNECT tunnels alongside the mirror. Offline sessions have
+no external channel.
+
+The operator manages and verifies profiles with `--container-mirror`. Workspace
+selections and eligible default toolchains activate only installed names.
+The launcher snapshots the active profiles for the session. Approved LAN
+repositories use an explicit address scope for their exact host, port and prefix.
+The [setup guide](setup.md#dependency-mirror-profiles) documents the profile
+library, Windows support and client configuration.
+
+Nested containers and builds with `--network=host` join the session engine's
+network namespace and can reach the confined listener. With
+`--network=none` they cannot reach it. Mirror and provider modes use mux
+protocol 2 and guard revision `abi3-seccomp-mux-v2`. Refresh matching images
+and qualification through setup when adopting this release.
 
 ## Provider profiles
 
@@ -168,21 +191,21 @@ or Google account:
   `aicode.googleapis.com`, `www.gstatic.com` and `play.googleapis.com`;
 - `gemini-api`: `generativelanguage.googleapis.com`.
 
-Reducing the host list does not remove this channel; only `offline` does. Setup
-shows this notice and requires its acknowledgement whenever provider mode is
-selected.
+Reducing the provider host list leaves that channel available to the remaining
+hosts. Offline mode removes all external channels. Setup shows this notice and
+requires acknowledgement whenever provider mode is selected.
 
 ## Five-wrapper parity
 
-The same Antigravity row appears in `sandbox-container`, `claude-container`, `codex-container`,
-`opencode-container` and `pi-container`.
+The parity workflow copies Antigravity's row to the reference and sibling
+wrappers after each adoption is merged.
 
 | Wrapper | Contract adoption | Implementation | Real enforcement | Auth compatibility |
 | --- | --- | --- | --- | --- |
-| Sandbox (reference) | Reference (`sandbox-ref-36`, shared launcher core) | Guard, qualification and guided setup integrated; session container engine for image toolchains, with systemd in nested containers, host Podman delegation removed; Windows entry on a Podman machine (WSL provider) with installer, offline and unrestricted modes; no provider mode (no authentication method); provider mechanics covered by the fixture profile and the fixture agent part | WSL ABI 3: all runner modes passed (2026-11-22); `sandbox-ref-29` to `sandbox-ref-31` runner modes in a nested `cgroupfs` engine passed except the recorded budget and explicit-limit tests, `sandbox-ref-32` and `sandbox-ref-33` modes from a session passed except the nested-engine cases, `sandbox-ref-34` all modes from a session passed except the nested-engine cases and the tests that need cgroup limits, and its engine case passed on the machine's engine (2026-11-24), `sandbox-ref-35` all modes passed natively, the terminal tests included (2026-11-25), `sandbox-ref-36` the unit discovery, default, network, qualification, setup and setup runtime modes passed natively, the terminal tests included, and the engine started without a capability error (2026-11-26); Podman machine on Windows: validation script passed on both PowerShell editions (2026-11-21) and on 5.1 with the session engine (2026-11-24), nested systemd: runtime and qualification modes passed on the machine's engine (2026-11-26); native Linux (Rocky 9, Podman 5.8.0, `systemd` with `memory` and `pids`, no IPv6): `sandbox-ref-34` engine budgets and offline engine sessions verified, `sandbox-ref-35` every mode passed with the guarded terminal tests unavailable, and a terminal attached in an interactive session (2026-11-25), `sandbox-ref-36` the same modes as on WSL passed with the guarded terminal tests unavailable, and an unrestricted session started its engine without a capability error (2026-11-26) | Not applicable |
+| Sandbox (reference) | Reference (`sandbox-ref-37`, shared launcher core) | Guard, qualification, read-only dependency mirror (`mirror` mode) and guided setup integrated; session container engine for image toolchains, with systemd in nested containers, host Podman delegation removed; Windows entry on a Podman machine (WSL provider) with installer, offline, mirror and unrestricted modes; no provider mode (no authentication method); provider mechanics covered by the fixture profile and the fixture agent part | WSL ABI 3: all runner modes passed (2026-11-22); `sandbox-ref-29` to `sandbox-ref-31` runner modes in a nested `cgroupfs` engine passed except the recorded budget and explicit-limit tests, `sandbox-ref-32` and `sandbox-ref-33` modes from a session passed except the nested-engine cases, `sandbox-ref-34` all modes from a session passed except the nested-engine cases and the tests that need cgroup limits, and its engine case passed on the machine's engine (2026-11-24), `sandbox-ref-35` all modes passed natively, the terminal tests included (2026-11-25), `sandbox-ref-36` the unit discovery, default, network, qualification, setup and setup runtime modes passed natively, the terminal tests included, and the engine started without a capability error (2026-11-26), `sandbox-ref-37` working-session unit discovery, host unit suites and Python 3.9.25 host-module sweep passed with runner modes unavailable in the session (2026-11-29, native WSL follow-up pending); Podman machine on Windows: validation script passed on both PowerShell editions (2026-11-21) and on 5.1 with the session engine (2026-11-24), nested systemd: runtime and qualification modes passed on the machine's engine (2026-11-26), `sandbox-ref-37` pre-fix (`3d6f264`) mirror setup/verify/live/nested-systemd/DNF/offline checks and PowerShell 7 validation script passed (2026-11-28, PowerShell 5.1 follow-up pending); native Linux (Rocky 9, Podman 5.8.0, `systemd` with `memory` and `pids`, no IPv6): `sandbox-ref-34` engine budgets and offline engine sessions verified, `sandbox-ref-35` every mode passed with the guarded terminal tests unavailable, and a terminal attached in an interactive session (2026-11-25), `sandbox-ref-36` the same modes as on WSL passed with the guarded terminal tests unavailable, and an unrestricted session started its engine without a capability error (2026-11-26), `sandbox-ref-37` pre-fix (`3d6f264`) mirror setup/live/nested-systemd/DNF/offline checks, `--qualification`, `--network`, `--setup-runtime`, `--guard`, default runtime, `shellcheck.sh` and `powershell.sh` passed (2026-11-29, post-tag runner rerun and Python 3.9 `--container-mirror verify` recheck pending) | Not applicable |
 | Claude | Adopted `sandbox-ref-36`: shared launcher core | Shared launcher core, mandatory bootstrap, multiplexed proxy and guided setup integrated; session container engine for image toolchains, with systemd in nested containers, host Podman delegation removed; Windows entry on a Podman machine (WSL provider) with installer and every network mode | WSL ABI 3: all runner modes passed on `sandbox-ref-28` (2026-11-22); `sandbox-ref-34` modes from a Claude session with its engine passed except the nested-engine cases and the tests that need cgroup limits, and the engine and setup runtime cases passed on the machine's engine (2026-11-25), `sandbox-ref-35` unit discovery, guard, network, feasibility and setup runtime modes passed natively, the terminal tests included, with the interrupted-creation case passing alone after timeouts in the full network run (2026-11-25), and `sandbox-ref-36` unit tests of the changed files, setup, setup runtime, qualification and wrapper modes and the engine cases of the runtime and network suites passed natively, the other modes not rerun (2026-11-26); Podman machine on Windows: setup, account login, a Claude session and the validation script on both PowerShell editions passed (2026-11-22), and the validation script on 5.1 with the session engine (2026-11-24); native Linux (Rocky 9, Podman 5.8.0, `systemd` with `memory` and `pids`, no IPv6): `sandbox-ref-35` unit discovery, guard, network, feasibility and setup runtime modes passed with the guarded terminal tests unavailable, and a terminal attached in an interactive session (2026-11-25) | Account login, reuse and refresh passed; operator session with tool use passed (2026-11-11, `anthropic-account`); real-key API unavailable |
 | Codex | Adopted `sandbox-ref-36`: shared launcher core | Shared launcher core, guard, multiplexed proxy, qualification and guided setup integrated; session container engine for image toolchains, with systemd in nested containers, host Podman delegation removed; Windows entry on a Podman machine (WSL provider) with installer and every network mode | WSL ABI 3: all runner modes passed on `sandbox-ref-28` (2026-11-22), and on `sandbox-ref-36` natively, the terminal tests and the engine cases included, with the shared and wrapper modes passing on a rerun after timing failures under load (2026-11-26); Podman machine on Windows: setup, device-code login, a Codex session, Codex's own sandbox in `unrestricted` and the validation script on both PowerShell editions passed (2026-11-22), the `sandbox-ref-36` smoke test pending (release risk) | Operator session with tool use passed (2026-11-11, `openai-account`; 2026-11-22 on Windows); refresh and real-key API checks pending; synthetic Responses API streaming and tool call passed |
-| Antigravity | Adopted `sandbox-ref-36`: shared launcher core | Shared launcher core, guard, multiplexed proxy, qualification and guided setup integrated; private session engine for image toolchains with nested systemd; host delegation removed; keyring removed; Windows entry on a Podman machine (WSL provider) with installer and every network mode | WSL ABI 3: all runner modes passed on `sandbox-ref-28` (2026-11-23); Podman machine on Windows: setup, Google sign-in, an `agy` session with tool use, token reuse, the Gemini API key method with a dummy key and the validation script on both PowerShell editions passed (2026-11-23); `sandbox-ref-36` shared manifest, migration preflight and local synthetic suites recorded in the validation log, production checks scheduled after closure | Operator session with tool use passed (2026-11-11, `google-account`, policy `antigravity-2026-11-11-v2`; 2026-11-23 on Windows); refresh and real-key Gemini API checks pending; synthetic Gemini streaming and tool call passed |
+| Antigravity | Adopted `sandbox-ref-37`: shared launcher core | Shared launcher core, guard, mux v2 and read-only dependency mirror with provider CONNECT coexistence. Guided setup, qualification, a private engine for image toolchains with nested systemd, and all four network modes through the Windows entry. | WSL ABI 3: all runner modes passed on `sandbox-ref-28` (2026-11-23); Podman machine on Windows: setup, Google sign-in, an `agy` session with tool use, token reuse, the Gemini API key method with a dummy key and the validation script on both PowerShell editions passed (2026-11-23); `sandbox-ref-36` shared manifest, migration preflight and local synthetic suites recorded in the validation log, production checks scheduled after closure. `sandbox-ref-37` passed the shared manifest, a real Podman build-context fixture, credential-free wrapper tests and the Python 3.12 and Rocky 9 host-side suites in the working session (2026-11-30). Prepared Antigravity runtime and host mirror checks are pending after closure. | Operator session with tool use passed (2026-11-11, `google-account`, policy `antigravity-2026-11-11-v2`; 2026-11-23 on Windows); refresh and real-key Gemini API checks pending; synthetic Gemini streaming and tool call passed |
 | OpenCode | Adopted `sandbox-ref-36`: shared launcher core | Shared launcher core, guard, multiplexed proxy, qualification and guided setup integrated; private session container engine for image toolchains with nested systemd, host Podman delegation removed; Windows entry on a Podman machine (WSL provider) with installer and every network mode | WSL ABI 3: all runner modes passed on `sandbox-ref-28` (2026-11-23); Podman machine on Windows: setup, an OpenCode session with tool use (`openrouter-api`), native variables through `OPENCODE_CONTAINER_ENV_VARS` and the validation script on both PowerShell editions passed (2026-11-23); `sandbox-ref-36` shared manifest, alignment, static checks, OpenSpec merge preview and full non-runtime synthetic suites passed in the working session (2026-11-27), production WSL/Linux and Windows checks scheduled after closure | Operator session with tool use passed (2026-11-11, `anthropic-api`; 2026-11-23 on Windows, `openrouter-api`); the `openai-api` and `opencode-zen` profiles pending; synthetic Chat Completions streaming and tool call passed |
 | Pi | Adopted `sandbox-ref-36`: shared launcher core | Shared launcher core, guard, multiplexed proxy, qualification and guided setup integrated; private session container engine for image toolchains with nested systemd, host Podman delegation removed; Windows entry on a Podman machine (WSL provider) with installer and every network mode | WSL ABI 3: all runner modes passed on `sandbox-ref-28` (2026-11-23); Podman machine on Windows: setup, a Pi session with tool use (`openrouter-api`), `PI_NPM_CACHE_SIZE` through `PI_CONTAINER_ENV_VARS` and the validation script on both PowerShell editions passed (2026-11-23); `sandbox-ref-36` shared manifest, alignment, static checks, OpenSpec merge preview and full non-runtime synthetic suites passed in the working session (2026-11-27), production WSL/Linux and Windows checks scheduled after closure | Operator session with tool use passed (2026-11-11, `anthropic-api`; 2026-11-23 on Windows, `openrouter-api`); the `openai-api` and `gemini-api` profiles pending; synthetic Chat Completions streaming and tool call passed |
 

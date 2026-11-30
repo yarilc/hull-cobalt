@@ -8,7 +8,7 @@ Restrict what Antigravity sessions can reach: operator-selected offline, provide
 
 ### Requirement: Operator-selected runtime modes
 
-The wrapper SHALL accept `ANTIGRAVITY_CONTAINER_NETWORK=offline|provider|unrestricted` from explicit operator configuration or the validated managed launcher. An unset or empty mode SHALL select `provider`, and SHALL stop with setup guidance before engine calls, state creation or image operations when the provider settings are missing. Other values SHALL fail before image operations. Only explicit `unrestricted` SHALL remove the runtime destination boundary. Agent-writable configuration SHALL NOT select or broaden the outer policy.
+The wrapper SHALL accept `ANTIGRAVITY_CONTAINER_NETWORK=offline|mirror|provider|unrestricted` from explicit operator configuration or the validated managed launcher. An unset or empty mode SHALL select `provider`, and SHALL stop with setup guidance before engine calls, state creation or image operations when the provider settings are missing. Mirror mode SHALL require explicit selection or validated managed preferences. Other values SHALL fail before image operations. Only explicit `unrestricted` SHALL remove the runtime destination boundary. Agent-writable configuration SHALL NOT select or broaden the outer policy.
 
 #### Scenario: Missing and invalid selection
 
@@ -54,8 +54,17 @@ The wrapper SHALL accept `ANTIGRAVITY_CONTAINER_NETWORK=offline|provider|unrestr
 - **THEN** it qualifies the default mode, `provider`, with its protected fixtures, as the launcher and every Python helper resolve it
 - **AND** neither the operation nor its internal probe admits an arbitrary application command or bypasses enforcement
 
+#### Scenario: Explicit mirror operation
+- **WHEN** the operator selects mirror mode for a qualified protected installation
+- **THEN** the session reports mirror mode, requires a private egress runtime and immutable image, and reaches only approved dependency routes through the mirror
+- **AND** provider credentials and policy are unnecessary for admission
+
+#### Scenario: Toolchains or workspace request mirror profiles in offline mode
+- **WHEN** the effective mode is offline and a workspace or toolchain names mirror profiles
+- **THEN** the session starts without the mirror, relay egress descriptor or external access
+
 ### Requirement: Restricted sessions have no direct external path
-Offline sessions SHALL have only their own loopback services. Provider sessions SHALL additionally reach only the trusted proxy frontend. Restricted sessions SHALL have no direct Internet route or secondary unrestricted attachment and SHALL deny host, LAN, metadata, other sessions and proxy administration. Unsupported enforcement SHALL stop startup before the agent runs.
+Offline sessions SHALL have only their own loopback services. Mirror-enabled sessions SHALL reach approved read-only upstreams through the trusted mirror. Provider sessions SHALL also reach approved CONNECT destinations through the trusted proxy frontend. Restricted sessions SHALL have no direct Internet route or secondary unrestricted attachment and SHALL deny host, LAN, metadata, other sessions and proxy administration. Unsupported enforcement SHALL stop startup before the agent runs.
 
 #### Scenario: Direct connection attempts
 - **WHEN** a restricted session tries direct IPv4/IPv6 sockets, host aliases, the host gateway, private destinations or a second session
@@ -69,6 +78,11 @@ Offline sessions SHALL have only their own loopback services. Provider sessions 
 #### Scenario: Backend cannot enforce isolation
 - **WHEN** the rootless backend, its version or resource setup cannot establish the boundary
 - **THEN** startup fails with a diagnostic and cleans up owned resources without starting the agent
+
+#### Scenario: Mirror session with no provider
+- **WHEN** a qualified mirror session starts with an approved upstream profile
+- **THEN** approved dependency reads are reachable through the mirror
+- **AND** provider CONNECT, direct external connections and proxy administration are unavailable
 
 ### Requirement: Mandatory inherited IPC enforcement
 Restricted sessions SHALL admit native Linux and WSL2 x86_64 installations with usable Landlock ABI >= 3, using filesystem confinement plus an additional in-process seccomp filter installed before agent code. Restrictions SHALL survive descendants. The standard OCI seccomp profile and any active SELinux/AppArmor policy SHALL stay active; their enabled status alone SHALL NOT reject preparation, and compatibility with them SHALL NOT be guaranteed.
@@ -105,7 +119,7 @@ The `agy` TUI, its headless mode, tools, language server, subagents and its Bubb
 - **AND** the README and the validation record name the affected workflows
 
 ### Requirement: External Unix endpoints are denied
-Restricted processes SHALL be unable to connect or explicitly send to unapproved external Unix endpoints through mounts or aliases, including sockets created after startup. Provider mode SHALL keep only one bootstrap-verified preconnected proxy data channel as an external Unix exception; offline SHALL keep none. A socket's presence in a permitted mount SHALL NOT authorize its use.
+Restricted processes SHALL be unable to connect or explicitly send to unapproved external Unix endpoints through mounts or aliases, including sockets created after startup. Mirror and provider modes SHALL each keep only one bootstrap-verified preconnected proxy data channel as an external Unix exception; offline SHALL keep none. A socket's presence in a permitted mount SHALL NOT authorize its use.
 
 #### Scenario: Host socket in a shared tree
 - **WHEN** a host service exposes a stream, datagram or seqpacket Unix socket in the workspace, worktree parent, shared `~/.gemini` state, the dedicated home or an isolated home, before or after startup
@@ -113,7 +127,7 @@ Restricted processes SHALL be unable to connect or explicitly send to unapproved
 - **AND** renaming, symlinking, hard-linking or alternate pathnames do not authorize it
 
 #### Scenario: Proxy exception is a preconnected channel
-- **WHEN** provider preparation connects to the verified session frontend before confinement
+- **WHEN** mirror or provider preparation connects to the verified session frontend before confinement
 - **THEN** only that connected policy-filtered channel survives into the confined relay
 - **AND** new connections, socket replacement and channel death cannot broaden access or trigger unfiltered reconnection
 
@@ -140,12 +154,16 @@ Restricted sessions SHALL deny new Unix listeners and unconnected Unix sockets, 
 - **AND** the named daemon fails with documented compatibility guidance rather than a policy bypass
 
 ### Requirement: Trusted bootstrap and descriptor hygiene
-Restricted startup SHALL use a protected native bootstrap that confines the session before untrusted loaders, interpreters, environment hooks or settings execute. It SHALL close unrelated inherited descriptors and leave no unconfined agent-side supervisor. Only validated standard I/O and the provider relay's verified preconnected channel SHALL survive preparation.
+Restricted startup SHALL use a protected native bootstrap that confines the session before untrusted loaders, interpreters, environment hooks or settings execute. It SHALL close unrelated inherited descriptors and leave no unconfined agent-side supervisor. Only validated standard I/O and the confined relay's verified preconnected egress channel SHALL survive preparation.
 
 #### Scenario: Early execution or descriptor injection
 - **WHEN** image, workspace or state settings attempt pre-policy execution, an unexpected descriptor is inherited, or the bootstrap identity or rule installation is invalid
 - **THEN** startup rejects the condition or closes the descriptor before any agent-controlled code executes
 - **AND** connected host sockets cannot bypass the policy through inherited handles, descriptor transfer or asynchronous I/O
+
+#### Scenario: Relay channel for mirror or provider mode
+- **WHEN** a restricted startup in mirror or provider mode establishes an egress relay
+- **THEN** only ordinary validated standard I/O and the confined relay's verified preconnected egress data channel survive preparation
 
 ### Requirement: Full platform support requires transport evidence
 Installing both enforcement layers SHALL be necessary but insufficient for restricted startup. A protected installation gate SHALL verify IP, Unix IPC and enabled alternate host-facing transports under the actual kernel, bootstrap, engine, backend and security policy. An uncontained or unassessable path SHALL keep startup unavailable. Socket creation or a missing listener SHALL NOT prove containment.
@@ -160,7 +178,7 @@ Installing both enforcement layers SHALL be necessary but insufficient for restr
 - **AND** no distribution matrix, authenticated-provider verification or SELinux/AppArmor compatibility is claimed
 
 ### Requirement: Bounded multiplexed proxy data transport
-Provider mode SHALL carry concurrent, independently authorized tunnels over its sole preconnected channel using a protected versioned protocol with bounded streams, frames, queues and flow control. Invalid protocol state or channel failure SHALL fail closed without policy changes or descriptor transfer. Idle channels SHALL NOT expire; incomplete frames and operations SHALL have finite deadlines. Stream failures SHALL preserve unrelated tunnels.
+Provider mode SHALL carry concurrent, independently authorized CONNECT and mirror streams over its sole preconnected channel using a protected versioned protocol with bounded streams, frames, queues and flow control. Invalid protocol state or channel failure SHALL fail closed without policy changes or descriptor transfer. Idle channels SHALL NOT expire; incomplete frames and operations SHALL have finite deadlines. Stream failures SHALL preserve unrelated streams.
 
 #### Scenario: Repeated and concurrent tunnels
 - **WHEN** clients open concurrent tunnels or more sequential tunnels than the concurrency limit
@@ -183,6 +201,19 @@ Provider mode SHALL carry concurrent, independently authorized tunnels over its 
 - **WHEN** a tunnel is cancelled, fails an operation or exceeds its close-acknowledgement deadline on a healthy transport
 - **THEN** its operations terminate within finite bounds
 - **AND** other tunnels continue and a new authorized tunnel succeeds on the same channel
+
+#### Scenario: Concurrent CONNECT and dependency requests
+- **WHEN** a provider session uses both stream types through the same channel
+- **THEN** each request passes the policy for its stream type
+- **AND** mirror concurrency cannot consume the reserved provider capacity and failed mirror streams release resources without disrupting healthy CONNECT streams
+
+#### Scenario: Mirror-only transport
+- **WHEN** a mirror session uses the preconnected channel
+- **THEN** the channel carries approved mirror streams over the same versioned protocol and rejects CONNECT
+
+#### Scenario: Stale transport revision
+- **WHEN** installed egress components disagree on the supported transport revision or startup identity
+- **THEN** restricted egress startup fails before the application executes
 
 ### Requirement: Bounded stream closing state
 Provider transport SHALL bound the state kept for closing tunnels and validate legal late frames without delivering them to another tunnel. A missing close acknowledgement SHALL NOT alone close the shared channel. Exhausted closing-state capacity SHALL prevent further local admission without disrupting established healthy tunnels.
@@ -217,7 +248,7 @@ Provider transport SHALL handle temporary control-queue saturation within fixed 
 - **AND** stream cancellation preserves a healthy channel while session cancellation closes it
 
 ### Requirement: Exact destination enforcement outside the agent
-A trusted proxy outside agent control SHALL allow only normalized exact policy hostnames and approved ports, normally CONNECT on 443. It SHALL reject unapproved IP literals, wildcard or suffix matches, ambiguous authorities, unsafe ports and unsupported methods. TLS SHALL stay end-to-end without decryption or disabled certificate verification.
+For provider CONNECT, a trusted proxy outside agent control SHALL allow only normalized exact policy hostnames and approved ports, normally CONNECT on 443. It SHALL reject unapproved IP literals, wildcard or suffix matches, ambiguous authorities, unsafe ports and unsupported methods. TLS SHALL stay end-to-end without decryption or disabled certificate verification.
 
 #### Scenario: Authority validation
 - **WHEN** a client requests an approved exact hostname on its approved port
@@ -229,8 +260,12 @@ A trusted proxy outside agent control SHALL allow only normalized exact policy h
 - **THEN** a new connection to that hostname is denied
 - **AND** documentation makes no claim to inspect encrypted paths, payloads, HTTP Host or authority, domain fronting with matching SNI, or provider-side forwarding
 
+#### Scenario: Verified upstream for mirror requests
+- **WHEN** a restricted session makes a dependency mirror request
+- **THEN** the trusted mirror enforces the verified HTTPS upstream requirements of the dependency mirror capability
+
 ### Requirement: Trusted DNS and connection-time address validation
-Only trusted infrastructure SHALL resolve approved upstream names. Each connection SHALL use an address validated against denied IPv4/IPv6 special, private, loopback, link-local and metadata ranges without a second unchecked resolution. Restricted agents SHALL have no external DNS, UDP/QUIC or alternate direct transport.
+Only trusted infrastructure SHALL resolve approved upstream names. Each connection SHALL use an address validated against denied IPv4/IPv6 special, private, loopback, link-local and metadata ranges without a second unchecked resolution. An explicit mirror LAN exception SHALL apply only to the protected, exact upstream scope. Restricted agents SHALL have no external DNS, UDP/QUIC or alternate direct transport.
 
 #### Scenario: Rebinding and mixed address records
 - **WHEN** an approved name resolves to a forbidden IPv4/IPv6 address, including mapped IPv4 or a mixed public/private answer
@@ -337,11 +372,11 @@ Proxy resources, setup channels, transport endpoints, configuration and local cl
 - **THEN** no agent code runs, the failure status is preserved, and only owned resources are removed within the shutdown budget
 
 #### Scenario: Proxy failure
-- **WHEN** the proxy becomes unavailable during a provider session
+- **WHEN** the proxy becomes unavailable during a mirror or provider session
 - **THEN** later outbound attempts fail and the agent receives no alternate network attachment
 
 ### Requirement: Redacted actionable diagnostics
-Startup SHALL report the mode, selected profile and policy revision. Protected logs SHALL distinguish proxy unavailability, DNS failure, destination rejection and provider authentication failure when observable. Denial records SHALL contain only the bounded sanitized destination and port, session identity and reason, never credentials, token URLs, headers, bodies or prompts.
+Startup SHALL report the mode, selected provider profile and policy revision when applicable, and active mirror profile names and revisions. Protected logs SHALL distinguish proxy unavailability, DNS failure, destination rejection and provider authentication failure when observable. Denial records SHALL contain only the bounded sanitized destination and port, session identity and reason, never credentials, token URLs, headers, bodies or prompts.
 
 #### Scenario: Malicious diagnostic input
 - **WHEN** a rejected request includes userinfo, control characters, authorization data or a token-bearing URL
@@ -418,7 +453,7 @@ Restricted preparation SHALL require Linux x86_64, a rootless Podman server >= 4
 `--container-qualify` SHALL run a bounded credential-free gate through the production launch and guard path and SHALL write a protected report. The qualified code identity SHALL include the shared launcher core and the agent launcher part. Required denial checks SHALL have positive controls or show enforcing syscall rejection. Missing fixtures, unrelated connectivity failure, skipped checks and unavailable transport evidence SHALL fail qualification.
 
 #### Scenario: Mandatory IP and IPC controls
-- **WHEN** offline or provider mode is qualified
+- **WHEN** offline, mirror or provider mode is qualified
 - **THEN** the gate verifies direct IPv4/IPv6 denial, no external DNS/UDP path, denial of existing and late external Unix endpoints, host-bind socket publication, alternate socket families and pair retargeting
 - **AND** loopback and connected-pair exchange, descendant enforcement and caller-owned file persistence succeed
 
@@ -449,6 +484,12 @@ Restricted preparation SHALL require Linux x86_64, a rootless Podman server >= 4
 #### Scenario: IPv6 state is bound to the report
 - **WHEN** a report was issued for one IPv6 state and the host later runs with the other state
 - **THEN** the report is stale and restricted startup requires requalification
+
+#### Scenario: Mirror boundary qualification
+- **WHEN** mirror or provider mode is qualified
+- **THEN** a protected fixture independently demonstrates an approved read through the production guard, relay and trusted service, and denial of writes, disallowed routes and client credentials at the upstream
+- **AND** fixture policy and trust inputs remain isolated from production inputs, mirror and offline modes deny provider CONNECT, and loss of the trusted peer fails closed
+- **AND** reports bind the installed mirror implementation, protocol and fixture revisions
 
 ### Requirement: Session proxies have enforced resource budgets
 Each session proxy SHALL drop all capabilities, set no-new-privileges and have limits of 128 processes and 256 MiB memory, enforced by the engine and host cgroups, for each budget whose cgroup v2 controller (`pids`, `memory`) the verified rootless engine delegates. Startup SHALL fail before agent execution if a setting or an enforced limit is not effective, or if an unenforced limit is unexpectedly present.
@@ -512,7 +553,7 @@ The shared `launcher/`, `network/` and `setup/` components and shared tests, inc
 Restricted preparation, proxy lifecycle, restricted container arguments and proxy cleanup SHALL come from the shared profile-driven helper through fixed operations with explicit inputs and outputs. The wrapper SHALL NOT re-implement them. Helper cleanup SHALL use only the remaining shutdown budget and SHALL NOT change the primary exit status.
 
 #### Scenario: Wrapper integration
-- **WHEN** the wrapper starts an offline or provider session
+- **WHEN** the wrapper starts an offline, mirror or provider session
 - **THEN** preflight, the guard probe, proxy creation, readiness, hardening verification, guard and relay arguments and proxy cleanup come from the helper
 - **AND** the wrapper adds only `agy` command, environment, state and credential options
 
@@ -712,3 +753,10 @@ After confinement, the guard SHALL run the application as its child in a new pro
 #### Scenario: Confined supervisor
 - **WHEN** the application runs
 - **THEN** the waiting guard runs under the same Landlock and seccomp restrictions and holds neither the provider's proxy channel nor standard input and output
+
+### Requirement: Mirror request visibility disclosure
+Shared help, setup guidance and the network contract SHALL disclose that approved upstreams can observe allowed request paths and timing. They SHALL describe HTTP on the confined loopback endpoint and verified HTTPS from the trusted mirror to each upstream. Documentation SHALL identify offline mode as the option with no external channel.
+
+#### Scenario: Operator reads the mirror network contract
+- **WHEN** the operator inspects help or the network contract for a mode using the mirror
+- **THEN** the text explains the residual channel through approved requests and preserves the separate description of provider end-to-end TLS when provider mode is available

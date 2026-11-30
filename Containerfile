@@ -68,7 +68,7 @@ RUN --mount=type=secret,id=build-ca,required=false \
 COPY container-entrypoint.sh /usr/local/bin/antigravity-entrypoint
 # The loopback relay and its multiplex module run inside restricted sessions; the
 # guard itself is never part of the image.
-COPY network/relay.py network/mux.py /opt/sandbox-egress/
+COPY network/relay.py network/mux.py network/revisions.py /opt/sandbox-egress/
 RUN chmod 755 /usr/local/bin/antigravity-entrypoint \
     && chmod 644 /opt/sandbox-egress/relay.py /opt/sandbox-egress/mux.py
 

@@ -90,9 +90,10 @@ class NetworkRuntime(unittest.TestCase):
             shutil.copyfile(ROOT / name, self.install / name)
         # The toolchain library module and its shared helpers.
         (self.install / 'setup').mkdir(mode=0o700, exist_ok=True)
-        for name in ('setup/common.py', 'setup/toolchains.py', 'setup/engine.py', *engine.INPUTS):
+        for name in ('setup/common.py', 'setup/toolchains.py', 'setup/mirrors.py', 'setup/engine.py', *engine.INPUTS):
             shutil.copyfile(ROOT / name, self.install / name)
         shutil.copytree(ROOT / 'setup/toolchain-catalog', self.install / 'setup/toolchain-catalog', dirs_exist_ok=True)
+        shutil.copytree(ROOT / 'setup/mirror-catalog', self.install / 'setup/mirror-catalog', dirs_exist_ok=True)
         binary_dir = self.install / 'network/bin'
         binary_dir.mkdir(mode=0o700, exist_ok=True)
         for name in ('sandbox-egress-guard', 'sandbox-egress-guard.sha256'):
@@ -818,11 +819,12 @@ if args and args[0]=='start':
    paths=list(pathlib.Path(os.environ['NETWORK_RUNTIME']).glob('session.*/transport/ready'))
    if paths:
     ready=paths[0].read_text(); case=os.environ['NETWORK_READY_CASE']
-    if case=='tls': ready=re.sub(r' tls=\\S+', '', ready)
-    elif case=='guard': ready=ready.replace(' guard=', ' guard=wrong')
-    elif case=='protocol': ready=ready.replace(' mux=1', ' mux=2')
-    else: ready='wrong-policy '+ready
-    paths[0].write_text(ready); break
+    if case=='tls': changed=re.sub(r' tls=\\S+', '', ready)
+    elif case=='guard': changed=ready.replace(' guard=', ' guard=wrong')
+    elif case=='protocol': changed=ready.replace(' mux=2', ' mux=1')
+    else: changed='wrong-policy '+ready
+    assert changed != ready, 'readiness fixture did not alter '+case
+    paths[0].write_text(changed); break
    time.sleep(.02)
  sys.stdout.write(result.stdout); sys.stderr.write(result.stderr); sys.exit(result.returncode)
 os.execv(real,[real,*args])

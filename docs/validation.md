@@ -1,5 +1,63 @@
 # Validation record
 
+## Adoption of `sandbox-ref-37` (2026-11-30)
+
+Antigravity's manifest now pins `sandbox-container` at
+`be3756828e78aef03770ad8ad9d273051bfe2311`. The propagation tool copied
+33 updates and 10 new shared files with zero removals. The thin Windows entry
+and `.gitattributes` match the tag byte for byte. The Antigravity runtime
+context admits the three egress modules and excludes other descendants of
+`network/`, as verified by a real Podman build.
+
+The working session used WSL2 kernel `6.6.87.2-microsoft-standard-WSL2`,
+host Python 3.11.2 and Podman client 4.3.1. The Windows Podman Machine
+exposed a rootless Podman 6.2.0 engine with Netavark and `cgroupfs` through
+the session's TCP endpoint. Tests needing private executable storage ran
+as UID 1000 on native `0700` tmpfs because the Windows checkout reports
+Unix modes as `0777` and the session's own temporary directories are
+`noexec`.
+
+| Check | Working-session result |
+| --- | --- |
+| `tests.test_reference_copy`, `tests.test_alignment` and `tests.test_image_pins` on host Python 3.11.2 | 36 passed, including the tagged sibling comparison and LF and Windows script alignment |
+| Native private-storage unit discovery in `localhost/docgen:1.0.0` on Python 3.12.3 | 611 ran across four shards, 521 passed and 90 skipped. The Git-dependent reference-copy and alignment modules ran in the host checkout above. Skips cover opt-in engine and guard cases, the npm client and the Windows drive mount. All 10 setup-wrapper tests passed on a repeat run after stabilizing the PTY prompt cancellation with terminal EOF. The dedicated signal-cancellation test remains covered. |
+| Rocky Linux 9 host-side suites on Python 3.9.25 | 359 ran, 351 passed and eight opt-in cases skipped after the PTY fixture correction. Includes mirror profile import, verified HTTPS, probe timeouts, guided setup and wrapper checks. Relay transport cases use the runtime Python 3.11+ APIs and ran on Python 3.11.2 and 3.12.3. |
+| Dependency mirror suite on host Python 3.11.2 | 22 passed, including an npm install from an empty cache, read-only transport and upstream TLS checks |
+| Mirror host command in a protected temporary release | Help showed the four modes and `--container-mirror`. Both public catalog entries were listed and installed. Listing showed the installed revisions and removing Rocky 9 restored its catalog-only listing. |
+| `bash tests/run-runtime.sh --shared` | Runtime image unavailable at preflight. The credential-free modules ran through host and private-storage tests above. |
+| `bash tests/run-runtime.sh --setup` | Runtime image unavailable at preflight. The setup unit and PTY suites ran against credential-free fixtures. |
+| `bash tests/run-runtime.sh --setup-runtime` | Runtime image unavailable at preflight. Real installation and rollback cases were discovered with their opt-in disabled. |
+| `bash tests/run-runtime.sh --qualification` | Antigravity runtime and guard-toolchain images unavailable. The qualification contract tests ran in the unit sweep. |
+| `bash tests/run-runtime.sh --wrapper` | Runtime image unavailable at preflight. Synthetic wrapper tests exercised offline, mirror and combined mirror/provider relay arguments. |
+| `bash tests/run-runtime.sh` | Full Antigravity runtime unavailable. The build-context case passed on the real Podman engine using the available Docgen image as the fixture's base. That case checks the context inventory and egress module copies independently of `agy`. |
+| `bash tests/run-runtime.sh --network-policy` | Runtime image unavailable at preflight. The network-policy unit suite ran in the Python 3.12.3 sweep. |
+| `bash tests/run-runtime.sh --mux` | Runtime image unavailable at preflight. The mux unit suite ran in the Python 3.12.3 sweep. |
+| `bash tests/run-runtime.sh --guard` | Antigravity runtime and guard-toolchain images unavailable. Guard runtime cases were skipped. |
+| `bash tests/run-runtime.sh --network` | Antigravity runtime and guard-toolchain images unavailable. Network runtime, setup runtime and default runtime discovery found 55 opt-in tests. |
+| Pinned ShellCheck and PSScriptAnalyzer | The session image store lacked both analyzer images. Syntax checks passed for all 14 tracked Bash scripts and all six modified Python test files. |
+| OpenSpec and whitespace | Strict change validation and `git diff --check` passed. A sync preview in a temporary copy validated 15 specs and kept the existing scenarios and engine capability label. The strict canonical findings remained at 25. |
+
+The reference's validation record for `be37568` reports mirror validator
+results of 22 passed on native Rocky 9, 21 passed with one skip on WSL, and
+23 passed with one skip on PowerShell 7. These runs cover the reference
+release. The Antigravity host checks below track the wrapper's own evidence.
+
+Follow-up after closure
+
+- Refresh Antigravity's setup images and run
+  `bash tools/adoption-run.sh ../antigravity-container sandbox-ref-36 sandbox-ref-37`
+  and `bash tools/mirror-validate.sh ../antigravity-container` from
+  `sandbox-container` on WSL or native Linux. Check provider coexistence and
+  nested systemd/DNF with registered test toolchains. Pinned lint checks and
+  host runtime smoke checks are pending.
+- Refresh the Windows installation through setup. Run
+  `.\tools\windows-validate.ps1 -Checkout <Windows checkout>` with Windows
+  PowerShell 5.1 and `.\tools\mirror-validate.ps1 -Checkout <Windows checkout>`
+  with PowerShell 5.1 and 7. Windows drive imports, live mirror and nested
+  validation are pending.
+- Record the host results and propagate the Antigravity parity row after
+  merge. Track defects found during host validation in separate changes.
+
 ## Adoption of `sandbox-ref-36` development checks: 2026-11-26
 
 Copied the shared files from `sandbox-container` commit

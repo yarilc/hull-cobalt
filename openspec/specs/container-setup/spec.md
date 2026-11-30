@@ -27,7 +27,7 @@ Setup SHALL explain and collect network mode, provider authentication method whe
 
 #### Scenario: First setup choices
 - **WHEN** the user reviews first-run defaults on a host where a same-host launch service is reachable or can be started
-- **THEN** network options distinguish offline, provider-restricted and unrestricted use, and provider questions list the `account` and `gemini` methods with their hosts
+- **THEN** network options distinguish offline, mirror, provider-restricted and unrestricted use, and provider questions list the `account` and `gemini` methods with their hosts
 - **AND** accepting the first-run network/authentication defaults selects provider/`account`
 - **AND** shared host credentials, isolated fresh state, worktree-parent exposure and permission bypass are explained before selection
 
@@ -42,8 +42,12 @@ Setup SHALL explain and collect network mode, provider authentication method whe
 - **AND** the saved shared choice launches with an empty `ANTIGRAVITY_CONTAINER_STATE_DIR` and the selected `ANTIGRAVITY_CONTAINER_CONFIG_DIR`
 
 #### Scenario: Previously saved network mode
-- **WHEN** setup is rerun with a saved configuration, including explicit offline mode, and a same-host launch service is reachable or can be started
+- **WHEN** setup is rerun with a saved configuration, including explicit offline or mirror mode, and a same-host launch service is reachable or can be started
 - **THEN** the saved network mode remains the proposed choice instead of the first-run provider default
+
+#### Scenario: Operator selects mirror networking
+- **WHEN** a same-host launch service is available or startable and the operator chooses mirror mode
+- **THEN** setup offers the upstream request-visibility acknowledgement and proceeds without a provider policy or authentication question
 
 ### Requirement: Optional authority requires deliberate selection
 
@@ -155,9 +159,14 @@ Setup SHALL inspect or prepare the runtime image and the additional components r
 - **WHEN** setup prepares any mode
 - **THEN** the installation records the engine image identity and the engine seccomp profile, and a later setup reuses them unless their inputs or the engine host's default profile changed
 
+#### Scenario: Fresh mirror setup
+- **WHEN** mirror setup is approved with no prepared artifacts
+- **THEN** setup prepares the runtime and engine images, the guard, a private egress runtime and an immutable proxy image with the protected mirror catalog and trust inputs
+- **AND** it qualifies the candidate through the selected runtime path
+
 ### Requirement: Persistent non-secret managed launch preferences
 
-Setup SHALL save schema 3 non-secret preferences with the engine image identity and a managed launcher usable from any workspace without exports. Preferences and launcher code SHALL stay outside application-writable mounts and be validated before use. The launcher SHALL preserve arguments, stdin, terminal handling and the current directory. Direct invocation SHALL accept explicit runtime modes. An unset or empty effective mode SHALL select Antigravity's provider default, which needs the provider settings or gets setup guidance. The saved workspace scope SHALL apply only to session launches: host management commands such as `--container-toolchain` SHALL reach the wrapper with their arguments unchanged.
+Setup SHALL save schema 3 non-secret preferences with the engine image identity and a managed launcher usable from any workspace without exports. Preferences and launcher code SHALL stay outside application-writable mounts and be validated before use. The launcher SHALL preserve arguments, stdin, terminal handling and the current directory. Direct invocation SHALL accept explicit runtime modes. An unset or empty effective mode SHALL select Antigravity's provider default, which needs the provider settings or gets setup guidance. The saved workspace scope SHALL apply only to session launches: host management commands such as `--container-toolchain` and `--container-mirror` SHALL reach the wrapper with their arguments unchanged.
 
 #### Scenario: New terminal and workspace
 
@@ -190,13 +199,13 @@ Setup SHALL save schema 3 non-secret preferences with the engine image identity 
 
 #### Scenario: Saved mode supplies launch configuration
 
-- **WHEN** a validated managed launcher supplies saved offline, provider or unrestricted mode and there is no network environment override
+- **WHEN** a validated managed launcher supplies saved offline, mirror, provider or unrestricted mode and there is no network environment override
 - **THEN** the wrapper uses that mode instead of its default
 - **AND** existing mode-specific readiness and qualification checks still determine whether an application can start
 
 #### Scenario: Empty network override is not replaced
 
-- **WHEN** an operator explicitly sets `ANTIGRAVITY_CONTAINER_NETWORK` to an empty value for a managed launch whose saved mode is offline or unrestricted
+- **WHEN** an operator explicitly sets `ANTIGRAVITY_CONTAINER_NETWORK` to an empty value for a managed launch whose saved mode is offline, mirror or unrestricted
 - **THEN** the empty value overrides the saved mode and the wrapper applies its provider default, with setup guidance when the provider settings are missing
 - **AND** it does not silently restore the saved mode
 
@@ -211,6 +220,10 @@ Setup SHALL save schema 3 non-secret preferences with the engine image identity 
 - **WHEN** setup saved the worktree scope and the operator runs the managed launcher with `--container-toolchain list`, on Linux or through the Windows entry
 - **THEN** the toolchain command lists the library and no session starts
 - **AND** a session started by the same launcher still mounts the parent of the current directory
+
+#### Scenario: Mirror command with the saved worktree scope
+- **WHEN** setup saved the worktree scope and the operator invokes `--container-mirror add` through the managed launcher
+- **THEN** the management command runs on the host and validates the import against the effective widened workspace and state mounts
 
 ### Requirement: Credential-preserving authentication assistance
 Setup SHALL NOT copy credentials, collect or persist API keys or tokens in setup preferences, or call a model. Authentication SHALL use the chosen installed sandbox and preserve its selected network and CA policies. For the `account` method, whose profile declares empty `login_args`, setup SHALL offer an interactive sign-in through the installed wrapper without arguments. For API-key methods it SHALL report authentication as pending with the variable to supply.
@@ -233,6 +246,10 @@ Setup SHALL NOT copy credentials, collect or persist API keys or tokens in setup
 #### Scenario: Interactive sign-in postponed from the Windows entry
 - **WHEN** setup started by the Windows entry selects `account` and the operator declines the sign-in offer, or the sign-in session fails
 - **THEN** the next authentication action names `antigravity-container.ps1` with no arguments and no distribution path, and says to sign in inside the interactive session
+
+#### Scenario: Mirror mode skips authentication assistance
+- **WHEN** setup prepares a mirror workflow
+- **THEN** setup offers no login or API-key prompt and reports authentication as not applicable
 
 ### Requirement: Verified readiness with separate authentication status
 Setup SHALL declare the selected sandbox ready only after installed-path checks, engine verification, artifact validation and a smoke launch succeed through the actual selected runtime path. Restricted candidates SHALL additionally pass the installation enforcement gate and publish its protected matching report before activation. Completion output SHALL separately report authentication as verified, pending or not applicable, provide the launch/rerun commands and identify PATH requirements.
@@ -420,7 +437,7 @@ Before asking for the network mode, setup SHALL check, read-only, whether a same
 #### Scenario: Host without systemd user manager or service
 
 - **WHEN** setup runs where no launch service answers and `systemctl --user` is missing or fails, as in a Podman machine distribution on WSL
-- **THEN** setup states that offline and provider networking need a same-host service and that none is available or startable
+- **THEN** setup states that offline, mirror and provider networking need a same-host service and that none is available or startable
 - **AND** it asks for explicit confirmation of unrestricted networking and saves the local engine as the launch endpoint
 
 #### Scenario: Local endpoint leaves CONTAINER_HOST unset
@@ -435,8 +452,8 @@ Before asking for the network mode, setup SHALL check, read-only, whether a same
 
 #### Scenario: Saved restricted mode without a service
 
-- **WHEN** setup is rerun with saved offline networking and no service is reachable or startable any longer
-- **THEN** setup does not propose offline, states that the saved mode cannot be kept, and changes to unrestricted only after explicit confirmation
+- **WHEN** setup is rerun with saved offline or mirror networking and no service is reachable or startable any longer
+- **THEN** setup does not propose the saved restricted mode, states that the saved mode cannot be kept, and changes to unrestricted only after explicit confirmation
 
 #### Scenario: Service reachable or startable
 
@@ -524,3 +541,31 @@ After setup prepares the runtime image of a new release, it SHALL rerun the chec
 
 - **WHEN** no toolchain is installed, or every installed toolchain was verified on the new base
 - **THEN** setup runs no toolchain check
+
+### Requirement: Mirror upstream visibility acknowledgement
+Setup SHALL disclose that approved mirror upstreams can observe allowed request paths and timing. Selecting mirror mode SHALL require explicit acknowledgement before resource preparation.
+
+#### Scenario: Operator acknowledges the mirror notice
+- **WHEN** the operator selects mirror mode and acknowledges the notice
+- **THEN** setup continues preparing the mirror workflow
+
+#### Scenario: Operator declines the mirror notice
+- **WHEN** the operator selects mirror mode and declines the acknowledgement
+- **THEN** setup offers the network choices again before mutating any installation, image or state resources
+
+### Requirement: Self-contained image build contexts
+Every image build context shipped by a release SHALL admit through its `.containerignore` allowlist every source file copied by its `Containerfile`, and every Python module copied into the proxy or runtime image SHALL have its local module imports present in that image. Setup SHALL include `network/.containerignore` in the proxy image reuse inputs so build-context filter changes trigger a rebuild.
+
+#### Scenario: Proxy image build context admits all mirror modules
+- **WHEN** setup builds the egress proxy image from `network/Containerfile`
+- **THEN** `network/.containerignore` admits `Containerfile`, `.containerignore`, and every module named in `COPY` (including `mirror.py`, `mirror_policy.py`, `mirror_cache.py`, and `mirror_metadata.py`)
+- **AND** every local module imported by those proxy files is copied into `/opt/sandbox-egress/`
+
+#### Scenario: Runtime image includes modules imported by copied egress code
+- **WHEN** the runtime image is built from `Containerfile`
+- **THEN** `.containerignore` admits every file copied by `Containerfile`
+- **AND** `Containerfile` copies `network/revisions.py` alongside `network/relay.py` and `network/mux.py` so `/opt/sandbox-egress/mux.py` resolves its local imports inside the built image
+
+#### Scenario: Proxy image reuse invalidates when the build-context allowlist changes
+- **WHEN** `network/.containerignore` differs between the previous release and the candidate release during setup
+- **THEN** setup does not reuse the previous proxy image identity and builds a fresh proxy image
