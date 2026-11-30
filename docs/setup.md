@@ -1,7 +1,7 @@
 # Interactive sandbox setup
 
 The durable contract is [container-setup](../openspec/specs/container-setup/spec.md).
-It is copied unchanged from `sandbox-container` at tag `sandbox-ref-37`
+It is copied unchanged from `sandbox-container` at tag `sandbox-ref-38`
 (`setup/`); Antigravity values come from `agent/profile.json`. The archived change
 `openspec/changes/archive/<date>-add-container-setup/` retains the design, tasks
 and delta specifications.
@@ -225,7 +225,7 @@ verifies reuse after a real 305-second pause without authentication. Rollback
 uses the retained last-working release and its normal qualification checks;
 the previous receiver still has the five-minute inactivity defect.
 
-`sandbox-ref-37` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
+`sandbox-ref-38` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
 Refresh the images and guard together using the new checkout's setup and let
 setup renew qualification before activation.
 
@@ -300,13 +300,24 @@ is shared across wrappers at `${XDG_DATA_HOME:-$HOME/.local/share}/sandbox-mirro
 on native Linux storage, including inside a Podman machine. The protected
 release supplies the catalog.
 
+The catalog holds the RPM profiles `rocky9` and `al2023` and four opt-in
+public language profiles, each with `default: false`: `maven-central`, `pypi`,
+`npm` and `crates-io`. Add one by name with `--container-mirror add <name>` and
+check it with `--container-mirror verify <name>`. The matching catalog
+toolchains `maven3.9`, `python3.13`, `node24` and `rust` name these profiles in
+`registries`, and the `go` toolchain names `go`. `--container-toolchain add`
+prints each recipe's profile names and notes after installation.
+
 A custom profile uses JSON with `schema: 1`, `name`, `revision`, a Boolean
 `default` and an `upstreams` array. Each upstream declares an `id`, an
 `ecosystem` and an HTTPS directory prefix in `base_url`. LAN repositories
 also declare approved IP `addresses`. Split repositories can supply multiple
 `artifact_bases`, each with its own HTTPS `base_url` and optional LAN address
-scope. Go upstreams declare `module_prefixes`. The profile carries routing
-information and requires credential-free upstream access.
+scope. Go upstreams declare `module_prefixes` and can declare a separate
+checksum database origin in `sumdb`: an HTTPS `base_url` with optional LAN
+`addresses`, checked under the same rules. Other ecosystems cannot declare
+`sumdb`. The profile carries routing information and requires credential-free
+upstream access.
 
 On Linux or WSL, keep operator profiles on protected native storage outside
 the workspace and state mounts, including the parent workspace selected by
@@ -319,8 +330,11 @@ name additional installed profiles in `.sandbox-mirrors.json` at the workspace
 root, using one array such as `{"profiles":["rocky9","al2023"]}`. Eligible
 default toolchains can append installed profiles through `registries` in a
 schema 2 recipe, including image-only recipes. The launcher deduplicates names,
-warns about unknown profiles and displays the active revisions. Changes apply
-to subsequent sessions.
+warns about uninstalled names requested by `.sandbox-mirrors.json`, silently
+omits uninstalled names declared only by toolchain `registries` and displays
+the active revisions. Changes apply to subsequent sessions. A catalog
+toolchain installed before an update keeps its earlier `registries` and notes
+until `--container-toolchain add <name>` installs it again.
 
 The mirror serves bodyless reads at `http://127.0.0.1:18081/mirror/` and
 uses verified HTTPS for the upstream hop. Approved repositories can observe
@@ -335,19 +349,53 @@ the permitted request paths and timing.
   the local `/mirror/al2023/core/` route. A nested container or build step
   uses `--network=host` to reach the session's listener and can use already
   registered images with `--pull=never`.
-- **Maven** uses the generated Maven 3.9 settings via `MAVEN_ARGS` or
-  `mvn --settings /opt/sandbox-egress/client/maven-settings.xml`.
-- **PyPI** uses the generated `PIP_INDEX_URL` for the local simple index.
-  Approve any separate distribution URLs in `artifact_bases`.
-- **npm** uses `npm_config_registry` with automatic audits disabled. Approve
-  separate tarball prefixes in `artifact_bases` and use a lockfile with
-  resolved URLs that match the approved mirror routes.
-- **Cargo** uses `cargo --config /opt/sandbox-egress/client/cargo.toml fetch`
-  with the approved sparse index and crate download prefix.
+- **Maven** (`maven-central`) uses the generated Maven 3.9 settings via
+  `MAVEN_ARGS` or `mvn --settings /opt/sandbox-egress/client/maven-settings.xml`.
+- **PyPI** (`pypi`) uses the generated `PIP_INDEX_URL` for the local simple
+  index. Approve any separate distribution URLs in `artifact_bases`.
+- **npm** (`npm`) uses `npm_config_registry` with automatic audits disabled.
+  Approve separate tarball prefixes in `artifact_bases` and use a lockfile
+  with resolved URLs that match the approved mirror routes.
+- **Cargo** (`crates-io`) uses
+  `cargo --config /opt/sandbox-egress/client/cargo.toml fetch` with the
+  approved sparse index and crate download prefix.
 - **Go** uses the configured `GOPROXY`, approved module prefixes and active
-  checksum verification. The upstream must serve the checksum database
-  protocol for public modules. Set `probe_path` on upstreams that need an
-  explicit approved index for verification.
+  checksum verification (`GOSUMDB=sum.golang.org`). Go has no catalog profile,
+  because the approved `module_prefixes` are an operator trust decision.
+  Public `https://proxy.golang.org/` does not serve
+  `/sumdb/sum.golang.org/supported`, so declare `sumdb` with
+  `https://sum.golang.org/`. The mirror then answers that path locally with
+  `200` and forwards the checksum `latest`, `lookup` and `tile` requests for
+  approved modules over verified HTTPS. A Go proxy that serves
+  `/sumdb/sum.golang.org/` itself can omit `sumdb`. A `@v/list` or `@latest`
+  discovery probe for a strict path-segment ancestor of an approved prefix,
+  such as `golang.org/@v/list` when `golang.org/x/text` is approved, receives
+  a local `404` without an upstream request. Set `probe_path` on upstreams
+  that need an explicit approved index for verification. `verify` also probes
+  the `sumdb` `latest` tree head.
+
+A public Go profile, for example, looks like this:
+
+```json
+{
+  "schema": 1,
+  "name": "go",
+  "revision": "1",
+  "default": false,
+  "upstreams": [
+    {
+      "id": "goproxy",
+      "ecosystem": "go",
+      "base_url": "https://proxy.golang.org/",
+      "probe_path": "golang.org/x/text/@v/list",
+      "module_prefixes": ["golang.org/x/text", "github.com/google/uuid"],
+      "sumdb": {
+        "base_url": "https://sum.golang.org/"
+      }
+    }
+  ]
+}
+```
 
 ## Managed installation and launch
 
