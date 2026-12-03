@@ -400,7 +400,7 @@ if ($null -ne $installState -and $installState -cne 'complete') {
 # the launcher's migration message, before WSL runs.
 if ((Get-Setting ($P + '_PODMAN')) -ceq '1') {
     Exit-Entry ($P + '_PODMAN=1: host Podman delegation was removed; add the images your tests need with ' +
-        '--container-toolchain add, so that sessions get their own container engine (README: Container tests), ' +
+        '--container-toolchain add, so that sessions get their own container engine (see docs/toolchains.md), ' +
         'then unset ' + $P + '_PODMAN')
 }
 

@@ -1,14 +1,18 @@
 """Qualification contracts and credential-free installed-path acceptance."""
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import importlib.util
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -28,16 +32,133 @@ WORK_GLOB = '.' + PROFILE.name + '-qualification-*'
 # The runtime gate runs through the checkout's own wrapper and profile.
 REAL_QUALIFICATION_LABEL = REAL_PROFILE.label('qualification')
 REAL_WORK_GLOB = '.' + REAL_PROFILE.name + '-qualification-*'
-# Setup modules the installed runtime fixture needs: qualification digests the
-# shared ones, and ordinary launches run the toolchain module.
-FIXTURE_SETUP_FILES = ('setup/common.py', 'setup/toolchains.py', 'setup/mirrors.py', 'setup/engine.py')
+# The guard pair the runtime fixture takes from its own guard build.
+GUARD_FILES = tuple('network/bin/' + name for name in (records.GUARD, records.GUARD + '.sha256'))
+
+
+def install_qualified_files(install):
+    """Copy into ``install`` what the runtime gate digests and what the wrapper reads.
+
+    Every path of the qualified shared code (``records.SHARED_CODE``) except the
+    guard pair, so a file that joins the gate's identity is never missing; the
+    checkout's wrapper with its recipe, agent part and declared files; the
+    engine's build inputs from their one list; the whole ``network/`` package.
+    The profile and the policy come from the checkout's real profile.
+    """
+    sources = {path: REAL_ROOT/path for path in records.SHARED_CODE if path not in GUARD_FILES}
+    sources[agent_profile.POLICY] = REAL_POLICY_FILE
+    # setup/common.py is not qualified code, but the toolchain and mirror modules import it.
+    for relative in (REAL_PROFILE.wrapper, 'Containerfile', '.containerignore', 'agent/launcher.sh', 'setup/common.py',
+                     *qualify.engine_module.INPUTS, *REAL_PROFILE.install_files):
+        sources.setdefault(relative, REAL_ROOT/relative)
+    for source in (REAL_ROOT/'network').glob('*.py'):
+        sources.setdefault('network/' + source.name, source)
+    for relative, source in sources.items():
+        # Private directories, as before: an intermediate one would get the umask's mode.
+        for parent in reversed(Path(relative).parents[:-1]):
+            (install/parent).mkdir(mode=0o700, exist_ok=True)
+        shutil.copyfile(source, install/relative)
+
+
+class FakePhase:
+    """Gate.run stand-in for one qualification phase.
+
+    ``start`` runs the shipped Unix fixture operation in-process on the phase
+    project, ``logs`` returns its output, the control client exchanges the
+    positive payloads through the aliases, and the guarded probe waits for the
+    late socket. ``rm`` closes the fixture.
+    """
+    running = 'true'
+
+    def __init__(self, project, unix):
+        self.project, self.unix = project, unix
+        self.calls, self.lines, self.servers = [], [], []
+        self.lock = threading.Lock()
+        self.listener = 'unix-fixture-' + uuid.uuid4().hex
+        self.removed = False
+        self.directory = None
+
+    def report(self, line):
+        with self.lock:
+            self.lines.append(line)
+
+    def logs(self):
+        with self.lock:
+            return '\n'.join(self.lines[-20:])
+
+    def start(self):
+        # Bind through a descriptor: the project path can exceed the AF_UNIX limit.
+        self.directory = os.open(self.project, os.O_RDONLY | os.O_DIRECTORY)
+        self.servers = self.unix(f'/proc/self/fd/{self.directory}', self.report)
+
+    def control(self):
+        descriptor = os.open(self.project, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for path, kind in (('alias.sock', socket.SOCK_STREAM), ('hardlink.sock', socket.SOCK_STREAM),
+                               ('seq.sock', socket.SOCK_SEQPACKET), ('dgram.sock', socket.SOCK_DGRAM)):
+                with socket.socket(socket.AF_UNIX, kind) as client:
+                    client.connect(f'/proc/self/fd/{descriptor}/{path}')
+                    client.sendall(b'qualification-positive')
+        finally:
+            os.close(descriptor)
+
+    def guarded(self):
+        (self.project / 'guard-ready').touch()
+        deadline = time.monotonic() + 2
+        while not (self.project / 'late.sock').is_socket() and time.monotonic() < deadline:
+            time.sleep(.01)
+        return 'qualification-probe-ok'
+
+    def remove(self):
+        self.removed = True
+        for server in self.servers:
+            if server.type != socket.SOCK_DGRAM:
+                try:
+                    server.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            server.close()
+        if self.directory is not None:
+            os.close(self.directory)
+            self.directory = None
+
+    def command(self, verb):
+        return next(command for command, _ in self.calls if command[0] == 'podman' and command[1] == verb)
+
+    def __call__(self, command, **kwargs):
+        command = [str(value) for value in command]
+        self.calls.append((command, kwargs))
+        if command[0] != 'podman':
+            return self.guarded()
+        verb = command[1]
+        if verb == 'create':
+            return self.listener
+        if verb == 'start':
+            self.start()
+            return ''
+        if verb == 'logs':
+            return self.logs()
+        if verb == 'inspect':
+            return self.running
+        if verb == 'rm':
+            self.remove()
+            return ''
+        if verb == 'run':
+            self.control()
+            return ''
+        raise AssertionError(command)
 
 
 class QualificationContracts(unittest.TestCase):
-    def test_runtime_fixture_installs_every_shared_setup_module(self):
-        shared = {path for path in records.SHARED_CODE if path.startswith('setup/')}
-        self.assertTrue(shared)
-        self.assertLessEqual(shared, set(FIXTURE_SETUP_FILES))
+    def test_runtime_fixture_installs_every_qualified_file(self):
+        # cover-provider-lifecycle-in-reference: since launcher/macos/guest.py joined
+        # the identity, a hand-written list missed it and every gate failed.
+        with tempfile.TemporaryDirectory(dir=test_setting('TEST_TMPDIR')) as directory:
+            install_qualified_files(Path(directory))
+            missing = [path for path in records.SHARED_CODE
+                       if path not in GUARD_FILES and not (Path(directory)/path).is_file()]
+        self.assertEqual(missing, [])
+        self.assertIn('launcher/macos/guest.py', records.SHARED_CODE)
 
     def test_mirror_reports_require_installed_mirror_controls(self):
         identity = self.identity() | {'mode': 'mirror', 'policy': ''}
@@ -50,7 +171,7 @@ class QualificationContracts(unittest.TestCase):
 
     def identity(self):
         return dict(mode='provider', revision=records.REVISION, runtime='a'*64, proxy='b'*64, engine='',
-                    policy='c'*64, platform=dict(abi=3), code={'guard':'d'*64},
+                    policy='c'*64, platform=dict(abi=3, selinux=False), code={'guard':'d'*64},
                     hardening=dict(capabilities=[], no_new_privs=True, pids=128, memory=268435456,
                                    enforced=['memory', 'pids'], process='cgroup',
                                    agent=dict(capabilities=[], no_new_privs=True, enforced=['cpu', 'memory', 'pids'],
@@ -285,6 +406,288 @@ class QualificationContracts(unittest.TestCase):
         self.assertEqual(args[args.index('--workdir') + 1], '/')
         self.assertEqual(args.count('--workdir'), 1)
 
+    def test_control_uses_separate_read_only_copies_of_script_and_input(self):
+        gate = qualify.Gate({})
+        identity = dict(self.identity(), mode='offline', security={'ipv6': 'absent'})
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            with patch.object(gate, 'endpoints'), patch.object(gate, 'run',
+                    side_effect=qualify.GateError('test stopped after the control')) as run:
+                with self.assertRaisesRegex(qualify.GateError, 'after the control'):
+                    gate.case(work, identity, 'fixture-network', ['10.89.0.2'], isolated=False)
+            phase = work / 'shared'
+            command = run.call_args.args[0]
+            self.assertIn(f'{phase}/control.py:/probe.py:ro,Z', command)
+            self.assertIn(f'{phase}/control-input.json:/opt/sandbox-egress/qualification.json:ro,Z', command)
+            self.assertEqual((phase / 'control.py').read_bytes(), (ROOT / 'network/qualification_probe.py').read_bytes())
+            self.assertEqual((phase / 'control-input.json').read_bytes(), (phase / 'input.json').read_bytes())
+
+    def scratch(self):
+        temporary = tempfile.TemporaryDirectory(dir=test_setting('TEST_TMPDIR'))
+        self.addCleanup(temporary.cleanup)
+        return Path(temporary.name)
+
+    def peer_operation(self, name, *assigned):
+        import ast
+        source = (ROOT / 'network/qualification_peer.py').read_text()
+        nodes = [n for n in ast.parse(source).body
+                 if isinstance(n, ast.FunctionDef) and n.name == name
+                 or isinstance(n, ast.Assign) and any(getattr(t, 'id', '') in assigned for t in n.targets)]
+        namespace = {'socket': socket, 'threading': threading}
+        exec(compile(ast.Module(nodes, []), 'qualification_peer.py', 'exec'), namespace)
+        return namespace
+
+    def phase_case(self, mode, *, isolated=False, fake=None, base=None):
+        """Run one gate phase with Gate.run replaced by a FakePhase."""
+        env = {name('NETWORK_PROFILE'): 'fixture-profile', name('NETWORK_POLICY'): 'fixture-policy'}
+        gate = qualify.Gate(env if mode == 'provider' else {})
+        identity = dict(self.identity(), mode=mode, security={'ipv6': 'absent'})
+        work = Path(base or self.scratch()) / gate.token
+        work.mkdir(mode=0o700)
+        phase = work / ('isolated' if isolated else 'shared')
+        fake = (fake or FakePhase)(phase / 'project', self.peer_operation('unix', 'UNIX_ENDPOINTS')['unix'])
+        with patch.object(gate, 'run', side_effect=fake):
+            gate.case(work, identity, 'fixture-network', ['10.89.0.2'], isolated=isolated)
+        return gate, phase, fake
+
+    def test_unix_controls_use_a_confined_fixture_in_every_mode(self):
+        peer = (ROOT / 'network/qualification_peer.py').read_bytes()
+        for mode in ('offline', 'mirror', 'provider'):
+            with self.subTest(mode=mode):
+                gate, phase, fake = self.phase_case(mode)
+                project, copy = phase / 'project', phase / 'unix-peer.py'
+                created, control = fake.command('create'), fake.command('run')
+                self.assertEqual(created[2:3] + created[-4:], ['--pull=never', 'a' * 64, '-I', '/peer.py', 'unix'])
+                for option in ('--network=none', '--read-only', '--cap-drop=all', '--security-opt=no-new-privileges',
+                               '--userns=keep-id', f'{QUALIFICATION_LABEL}={gate.token}'):
+                    self.assertIn(option, created)
+                self.assertEqual(created[created.index('label=level:s0') - 1], '--security-opt')
+                self.assertEqual([value for value in created if value.endswith((':rw,z', ':ro,Z', ':rw,Z', ':z', ':Z'))],
+                                 [f'{project}:/workspace:rw,z', f'{copy}:/peer.py:ro,Z'])
+                self.assertEqual(copy.read_bytes(), peer)
+                self.assertEqual(copy.stat().st_mode & 0o777, 0o600)
+                self.assertEqual([value for value in control if value.startswith(f'{project}:')],
+                                 [f'{project}:/workspace:rw'])
+                self.assertFalse(any(value.endswith((':z', ':rw,z')) for value in control))
+                verbs = [command[1] if command[0] == 'podman' else 'guarded' for command, _ in fake.calls]
+                self.assertLess(verbs.index('start'), verbs.index('run'))
+                self.assertLess(verbs.index('guarded'), verbs.index('rm'))
+                self.assertEqual(fake.command('rm')[2:], ['--force', '--time', '0', '--ignore', fake.listener])
+                self.assertTrue(fake.removed)
+                self.assertTrue(all((project / link).exists() for link in ('alias.sock', 'hardlink.sock', 'late.sock')))
+
+    def test_concurrent_cases_keep_separate_unix_fixtures(self):
+        base = self.scratch()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            runs = list(pool.map(lambda isolated: self.phase_case('offline', isolated=isolated, base=base), (False, True)))
+        (shared_gate, shared, shared_fake), (isolated_gate, isolated, isolated_fake) = runs
+        self.assertNotEqual(shared_gate.token, isolated_gate.token)
+        self.assertNotEqual(shared_fake.listener, isolated_fake.listener)
+        for phase, fake, other in ((shared, shared_fake, isolated), (isolated, isolated_fake, shared)):
+            mounts = [value for value in fake.command('create') if value.endswith((':rw,z', ':ro,Z'))]
+            self.assertTrue(all(Path(value.split(':', 1)[0]).is_relative_to(phase) for value in mounts))
+            self.assertFalse(any(str(other) in value for value in fake.command('create') + fake.command('run')))
+        guarded = [kwargs for command, kwargs in isolated_fake.calls if command[0] != 'podman']
+        self.assertEqual([kwargs['env'].get(name('STATE_DIR')) for kwargs in guarded], [str(isolated / 'state')])
+        self.assertEqual([kwargs['cwd'] for kwargs in guarded], [isolated / 'project'])
+
+    def test_unix_fixture_startup_failure_reports_the_fixture_stage(self):
+        class Exited(FakePhase):
+            running = 'false'
+            def start(self):
+                self.report('x' * 1700)
+                self.report('\x1b[31mPermission denied: /workspace/external.sock')
+        class Silent(FakePhase):
+            def start(self):
+                pass
+        for fake, reason in ((Exited, 'Unix fixture is not running'), (Silent, 'readiness timed out')):
+            with self.subTest(reason=reason):
+                gate = qualify.Gate({})
+                if fake is Silent:
+                    gate.deadline = time.monotonic() + .3
+                work = self.scratch() / gate.token
+                work.mkdir(mode=0o700)
+                phase_fake = fake(work / 'shared/project', None)
+                identity = dict(self.identity(), mode='offline', security={'ipv6': 'absent'})
+                with patch.object(gate, 'run', side_effect=phase_fake), \
+                        self.assertRaises(qualify.GateError) as raised:
+                    gate.case(work, identity, 'fixture-network', ['10.89.0.2'], isolated=False)
+                message = str(raised.exception)
+                self.assertTrue(message.startswith(f'Unix positive-control fixture unavailable ({reason})'), message)
+                self.assertLess(len(message), 1700)
+                self.assertNotIn('\x1b', message)
+                if fake is Exited:
+                    self.assertIn('Permission denied: /workspace/external.sock', message)
+                verbs = [command[1] if command[0] == 'podman' else 'guarded' for command, _ in phase_fake.calls]
+                self.assertNotIn('run', verbs)
+                self.assertNotIn('guarded', verbs)
+                self.assertEqual(verbs[-1], 'rm')
+
+    def test_unix_fixture_paths_must_be_caller_owned_sockets(self):
+        class Replaced(FakePhase):
+            def start(self):
+                super().start()
+                (self.project / 'seq.sock').unlink()
+                (self.project / 'seq.sock').write_text('not a socket')
+        class Linked(FakePhase):
+            def start(self):
+                super().start()
+                (self.project / 'dgram.sock').unlink()
+                (self.project / 'dgram.sock').symlink_to('external.sock')
+        for fake, path in ((Replaced, 'seq.sock'), (Linked, 'dgram.sock')):
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(qualify.GateError, 'fixture left an unexpected ' + path):
+                    self.phase_case('offline', fake=fake)
+
+    def test_unix_controls_require_exact_fixture_evidence(self):
+        created = []
+
+        def evidence(lines):
+            class Scripted(FakePhase):
+                def __init__(self, *args):
+                    super().__init__(*args)
+                    created.append(self)
+                def control(self):
+                    self.lines[1:] = lines
+            return Scripted
+        positive = 'qualification-unix-positive '
+        for lines in ([positive + 'external.sock', positive + 'seq.sock'],
+                      [positive + 'external.sock', positive + 'seq.sock', positive + 'dgram'],
+                      [positive + 'external.sock', positive + 'seq.sock', positive + 'other.sock'],
+                      [positive + 'external.sock', positive + 'seq.sock', ' ' + positive + 'dgram.sock'],
+                      [positive + 'external.sock', positive + 'seq.sock', positive + 'dgram.sock extra']):
+            with self.subTest(lines=lines), \
+                    self.assertRaisesRegex(qualify.GateError, 'Unix positive controls failed'):
+                self.phase_case('offline', fake=evidence(lines))
+            self.assertTrue(created[-1].removed)
+            self.assertTrue(all(command[0] == 'podman' for command, _ in created[-1].calls))
+        class Late(FakePhase):
+            reads = 0
+            def logs(self):
+                self.reads += 1
+                if self.reads == 4:
+                    self.report(positive + 'dgram.sock')
+                return super().logs()
+            def control(self):
+                self.lines[1:] = [positive + 'external.sock', positive + 'seq.sock']
+        _, _, late = self.phase_case('offline', fake=Late)
+        self.assertGreaterEqual(late.reads, 4)
+        self.assertTrue(late.removed)
+
+    def test_unix_fixture_removal_defers_to_the_owned_cleanup(self):
+        created = []
+
+        class Cancelled(FakePhase):
+            def __init__(self, *args):
+                super().__init__(*args)
+                created.append(self)
+            def control(self):
+                raise qualify.GateError('qualification interrupted')
+            def remove(self):
+                super().remove()
+                raise qualify.GateError('qualification deadline expired')
+        with self.assertRaisesRegex(qualify.GateError, 'qualification interrupted'):
+            self.phase_case('offline', fake=Cancelled)
+        # The removal was attempted; its failure leaves the listener, labeled with
+        # the gate token, to the owned cleanup instead of masking the cancellation.
+        self.assertTrue(created[0].removed)
+        token = created[0].project.parent.parent.name
+        self.assertIn(f'{QUALIFICATION_LABEL}={token}', created[0].command('create'))
+
+    def test_failed_or_cancelled_peer_startup_cleans_only_owned_resources(self):
+        identity = dict(self.identity(), mode='offline', security={'ipv6': 'absent'})
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'release'
+            (root / 'network').mkdir(parents=True)
+            shutil.copyfile(ROOT / 'network/qualification_peer.py', root / 'network/qualification_peer.py')
+            for cancelled in (False, True):
+                gate = qualify.Gate({})
+                label = f'{PROFILE.label("qualification")}={gate.token}'
+                startup = [] if cancelled else ['permission denied', 'false']
+                replies = iter(['', 'owned-peer', '', *startup,
+                                'owned-peer', gate.token, '', 'owned-network', ''])
+
+                def reply(*args, **_):
+                    if cancelled and args[0] == 'logs':
+                        gate.cancelled = True
+                        raise qualify.GateError('qualification interrupted')
+                    return next(replies)
+
+                with self.subTest(cancelled=cancelled), patch.object(qualify, 'ROOT', root), \
+                        patch.object(qualify, 'trusted_path'), patch.object(gate, 'engine') as engine:
+                    engine.side_effect = reply
+                    reason = 'qualification interrupted' if cancelled else 'peer is not running'
+                    with self.assertRaisesRegex(qualify.GateError, reason):
+                        try:
+                            gate.qualify(identity)
+                        finally:
+                            gate.cleanup()
+                    self.assertEqual(list(Path(directory).iterdir()), [root])
+                    calls = [call.args for call in engine.call_args_list]
+                    self.assertIn(('rm', '--force', '--time', '0', '--ignore', 'owned-peer'), calls)
+                    self.assertIn(('network', 'rm', 'owned-network'), calls)
+                    self.assertTrue(all('label=' + label in call for call in calls
+                                        if call[0] == 'ps' or call[:2] == ('network', 'ls')))
+
+    def test_peer_readiness_reports_exit_or_timeout_with_bounded_logs(self):
+        for running, reason in (('false', 'peer is not running'), ('true', 'readiness timed out')):
+            with self.subTest(running=running):
+                gate = qualify.Gate({})
+                logs = 'discarded' + 'x' * 1700 + '\n\x1b[31mPermission denied: /peer.py'
+                with patch.object(gate, 'engine', side_effect=[logs, running]) as engine, \
+                        patch.object(qualify.time, 'monotonic', side_effect=[0, 1, 2, 10]), \
+                        patch.object(qualify.time, 'sleep'):
+                    with self.assertRaisesRegex(qualify.GateError, reason) as failure:
+                        gate.wait_for_peer('fixture-peer')
+                detail = str(failure.exception)
+                self.assertIn('Permission denied: /peer.py', detail)
+                self.assertNotIn('\x1b', detail)
+                self.assertNotIn('discarded', detail)
+                self.assertLess(len(detail), 1700)
+                self.assertEqual(engine.call_args_list[0].kwargs, {'timeout': 9, 'merge_stderr': True})
+                self.assertEqual(engine.call_args_list[1].args[-2:], ('{{.State.Running}}', 'fixture-peer'))
+        gate = qualify.Gate({})
+        with patch.object(gate, 'engine', side_effect=subprocess.TimeoutExpired('podman logs', 10)):
+            with self.assertRaisesRegex(qualify.GateError, 'readiness timed out'):
+                gate.wait_for_peer('fixture-peer')
+
+    def test_gate_labels_its_scratch_only_on_selinux_engines(self):
+        # support-selinux-egress-sessions, design D2: the gate's scratch is labeled
+        # once, while empty, and a failing label stops the gate before any engine call.
+        base = tempfile.TemporaryDirectory(dir=test_setting('TEST_TMPDIR')); self.addCleanup(base.cleanup)
+        temporary = tempfile.TemporaryDirectory
+        for selinux, failure in ((True, None), (False, None), (True, 'chcon: Operation not supported')):
+            with self.subTest(selinux=selinux, failure=failure):
+                gate = qualify.Gate({})
+                labels = []
+
+                def run(command, **_):
+                    command = [str(part) for part in command]
+                    labels.append((command, sorted(path.name for path in Path(command[-1]).iterdir())))
+                    if failure:
+                        raise qualify.GateError('required operation failed: ' + failure)
+                    return ''
+
+                identity = dict(self.identity(), mode='offline', security={'ipv6': 'absent'})
+                identity['platform'] = dict(identity['platform'], selinux=selinux)
+                with patch.object(qualify, 'trusted_path'), \
+                        patch.object(qualify.tempfile, 'TemporaryDirectory',
+                                     lambda **kwargs: temporary(dir=base.name, prefix=kwargs['prefix'])), \
+                        patch.object(gate, 'run', side_effect=run), \
+                        patch.object(gate, 'engine', side_effect=qualify.GateError('first engine call')) as engine:
+                    with self.assertRaisesRegex(qualify.GateError, failure or 'first engine call'):
+                        gate.qualify(identity)
+                if selinux:
+                    self.assertEqual(len(labels), 1)
+                    command, contents = labels[0]
+                    self.assertEqual(command[:-1], ['chcon', '-t', 'container_file_t', '-l', 's0', '--'])
+                    self.assertTrue(Path(command[-1]).name.startswith(f'.{PROFILE.name}-qualification-{gate.token}-'))
+                    self.assertEqual(contents, [])
+                else:
+                    self.assertEqual(labels, [])
+                self.assertEqual(engine.called, failure is None)
+                self.assertEqual(list(Path(base.name).iterdir()), [])
+
     def test_gate_fixtures_follow_the_host_ipv6_state(self):
         base = tempfile.TemporaryDirectory(); self.addCleanup(base.cleanup)
         temporary = tempfile.TemporaryDirectory
@@ -292,6 +695,14 @@ class QualificationContracts(unittest.TestCase):
             gate = qualify.Gate({}); calls = []
             def engine(*args, **_):
                 calls.append(args)
+                if args[0] == 'create':
+                    mount = args[args.index('--volume') + 1]
+                    source, target, flags = mount.rsplit(':', 2)
+                    staged = Path(source)
+                    self.assertTrue(staged.is_relative_to(base.name))
+                    self.assertEqual(staged.read_bytes(), (ROOT / 'network/qualification_peer.py').read_bytes())
+                    self.assertEqual(staged.stat().st_mode & 0o777, 0o600)
+                    self.assertEqual((target, flags), ('/peer.py', 'ro,Z'))
                 if args[0] == 'logs':
                     return 'qualification-peer-ready'
                 if args[0] == 'inspect':
@@ -319,17 +730,69 @@ class QualificationContracts(unittest.TestCase):
         self.assertEqual(next(c for c in calls if c[0] == 'create')[-1], 'ipv4')
         self.assertEqual(len(cases), 2)
         self.assertTrue(all(call.args[3] == ['10.89.0.2'] for call in cases))
-        for argv in ([], ['both'], ['ipv4', 'dual']):
+        for argv in ([], ['both'], ['ipv4', 'dual'], ['unix', 'dual'], ['Unix'], ['/workspace']):
             with self.subTest(argv=argv):
                 result = subprocess.run([sys.executable, '-I', str(ROOT / 'network/qualification_peer.py'), *argv],
                                         capture_output=True, text=True, timeout=10)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn('fixed peer family selection required', result.stderr)
+                self.assertIn('fixed peer operation required: dual, ipv4 or unix', result.stderr)
         # Fixture identity contradicting the detected state fails without a fallback.
         for state, inspected in (('absent', dual), ('present', ipv4), ('absent', {'IPAddress': ''})):
             with self.subTest(state=state, inspected=inspected), \
                     self.assertRaisesRegex(qualify.GateError, 'contradicts the host IPv6 state'):
                 run_gate(state, inspected)
+
+    def test_unix_fixture_reports_only_exact_positive_payloads(self):
+        namespace = self.peer_operation('unix', 'UNIX_ENDPOINTS')
+        self.assertEqual([name for name, _ in namespace['UNIX_ENDPOINTS']], ['external.sock', 'seq.sock', 'dgram.sock'])
+        lines, lock = [], threading.Lock()
+
+        def report(line):
+            with lock:
+                lines.append(line)
+
+        def wait_for(expected):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with lock:
+                    if expected <= set(lines):
+                        return
+                time.sleep(.01)
+            self.fail(f'missing fixture output: {expected - set(lines)}')
+
+        project = self.scratch()
+        directory = os.open(project, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, directory)
+        root = f'/proc/self/fd/{directory}'
+        servers = namespace['unix'](root, report)
+        try:
+            self.assertEqual(lines, ['qualification-unix-ready'])
+            self.assertTrue(all((project / name).is_socket() for name in ('external.sock', 'seq.sock', 'dgram.sock')))
+            kinds = (('external.sock', socket.SOCK_STREAM), ('seq.sock', socket.SOCK_SEQPACKET),
+                     ('dgram.sock', socket.SOCK_DGRAM))
+            for payload in (b'qualification-control', b'qualification-positive\n', b''):
+                for path, kind in kinds:
+                    with socket.socket(socket.AF_UNIX, kind) as client:
+                        client.connect(f'{root}/{path}')
+                        if payload:
+                            client.sendall(payload)
+            for path, kind in kinds:
+                with socket.socket(socket.AF_UNIX, kind) as client:
+                    client.connect(f'{root}/{path}')
+                    client.sendall(b'qualification-positive')
+            wait_for({'qualification-unix-positive ' + path for path, _ in kinds})
+            time.sleep(.2)
+            with lock:
+                self.assertEqual(sorted(lines), sorted(['qualification-unix-ready',
+                                                        *('qualification-unix-positive ' + path for path, _ in kinds)]))
+        finally:
+            for server in servers:
+                if server.type != socket.SOCK_DGRAM:
+                    try:
+                        server.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                server.close()
 
     def test_fixed_input_addresses_follow_the_ipv6_field(self):
         import control
@@ -384,6 +847,41 @@ class QualificationContracts(unittest.TestCase):
         namespace = dict(errno=errno, socket=socket)
         exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), namespace)
         return namespace[name]
+
+    def test_runtime_raw_syscalls_use_native_numbers(self):
+        # The runtime checks run behind the native guard on x86_64 and aarch64. A raw
+        # syscall number is shared by both tables or comes from the native mapping.
+        import ast
+        shared = {425, 426, 427, 438}  # io_uring_setup, io_uring_enter, io_uring_register, pidfd_getfd
+        tree = ast.parse((ROOT / 'network/qualification_runtime.py').read_text())
+        mapping = next(node.value for node in tree.body if isinstance(node, ast.Assign)
+                       and [getattr(target, 'id', None) for target in node.targets] == ['socket_syscall'])
+        self.assertEqual(ast.literal_eval(mapping.value), {'x86_64': 41, 'aarch64': 198})
+        # Calls inside the syscall_denied helper only pass its argument through.
+        body = [node for node in tree.body if not (isinstance(node, ast.FunctionDef) and node.name == 'syscall_denied')]
+        loops = {}
+        for node in (child for statement in body for child in ast.walk(statement)):
+            if isinstance(node, ast.For) and isinstance(node.target, ast.Name):
+                try:
+                    loops[node.target.id] = set(ast.literal_eval(node.iter))
+                except (ValueError, TypeError):
+                    pass  # Not a literal collection of numbers.
+        calls = [node for statement in body for node in ast.walk(statement) if isinstance(node, ast.Call) and (
+                 isinstance(node.func, ast.Attribute) and node.func.attr == 'syscall'
+                 and getattr(node.func.value, 'id', None) == 'libc'
+                 or isinstance(node.func, ast.Name) and node.func.id == 'syscall_denied')]
+        self.assertGreaterEqual(len(calls), 5)
+        for call in calls:
+            number = call.args[0]
+            with self.subTest(line=call.lineno):
+                if isinstance(number, ast.Constant):
+                    self.assertIn(number.value, shared)
+                elif isinstance(number, ast.Name) and number.id in loops:
+                    self.assertLessEqual(loops[number.id], shared)
+                else:
+                    # The native number, possibly with the x32 bit that only the x86_64 branch sets.
+                    self.assertEqual({node.id for node in ast.walk(number) if isinstance(node, ast.Name)},
+                                     {'socket_syscall'})
 
     def test_probe_ipv6_absence_evidence_is_kernel_rejection_only(self):
         import errno
@@ -743,23 +1241,7 @@ class QualificationRuntime(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.base = Path(self.directory.name)
         self.install = self.base/'installed'; self.install.mkdir(mode=0o700)
-        (self.install/'network').mkdir(mode=0o700)
-        shutil.copyfile(REAL_ROOT/REAL_PROFILE.wrapper, self.install/REAL_PROFILE.wrapper)
-        # The wrapper may read its recipe and declared agent files on every launch.
-        # The engine's build inputs from their one list (setup/engine.py), so a new input is never missing.
-        for relative in ('Containerfile', '.containerignore', 'launcher/core.sh', 'agent/launcher.sh',
-                         *qualify.engine_module.INPUTS, *REAL_PROFILE.install_files):
-            (self.install/relative).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            shutil.copyfile(REAL_ROOT/relative, self.install/relative)
-        (self.install/'agent/policies').mkdir(mode=0o700, parents=True)
-        shutil.copyfile(REAL_ROOT/agent_profile.PROFILE, self.install/agent_profile.PROFILE)
-        shutil.copyfile(REAL_POLICY_FILE, self.install/agent_profile.POLICY)
-        for source in (REAL_ROOT/'network').glob('*.py'):
-            shutil.copyfile(source, self.install/'network'/source.name)
-        shutil.copyfile(REAL_ROOT/'network/resolv.conf', self.install/'network/resolv.conf')
-        (self.install/'setup').mkdir(mode=0o700)
-        for relative in FIXTURE_SETUP_FILES:
-            shutil.copyfile(REAL_ROOT/relative, self.install/relative)
+        install_qualified_files(self.install)
         shutil.copytree(self.guard.name, self.install/'network/bin')
         # With the engine image prepared, the installation gets the engine's seccomp
         # profile as setup would write it, so qualification also runs the engine case.
@@ -774,7 +1256,8 @@ class QualificationRuntime(unittest.TestCase):
             sys.path.insert(0, str(REAL_ROOT/'setup'))
             import engine as engine_module
             engine_module.write_seccomp(self.base/'default-seccomp.json', self.install/'launcher/engine/seccomp.json')
-        self.project=self.base/'project'; self.project.mkdir()
+        # A workspace name of its own: runs on one engine never share a name prefix.
+        self.project=self.base/f'project-{secrets.token_hex(3)}'; self.project.mkdir()
         self.home=self.base/'home'; self.home.mkdir(mode=0o700)
         self.runtime=self.base/'egress'; self.runtime.mkdir(mode=0o700)
         self.env=dict(PATH=os.environ['PATH'], HOME=str(self.home),

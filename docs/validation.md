@@ -1,5 +1,49 @@
 # Validation record
 
+## Adoption of `sandbox-ref-54` (2026-12-03)
+
+The shared copy and manifest now point to `c712cd3b3eff0175f8ba767ebc940c52bdeb98f2`. Propagation changed 36 shared files, added the two macOS launcher files and their test, and removed 12 bundled catalog files. The thin Bash entry gained the tagged Darwin dispatch. The PowerShell entry remains byte-identical to the tag.
+
+The wrapper runner selects only `test_wrapper.py` for `--wrapper`. The network suite keeps Antigravity-specific provider, TUI, credential, policy, and argument coverage, plus the provider harness used by the shared guard suite. The restricted fixture installs the qualified files and the Antigravity profile's inputs. The runtime suites use unique workspace names and native temporary storage. The offline wrapper probe test uses the gate's canonical scratch layout.
+
+### Working session
+
+Linux x86_64 on WSL2 6.6.87.2 with rootless Podman 6.2.0, Netavark, and the `cgroupfs` manager. The session exposed four CPUs and used one Podman engine. GPT Luna was unavailable through the session's subagent interface. The independent unit and static checks ran as parallel processes, and the five runner invocations ran together for preflight. ShellCheck and Docgen used the same engine, with separate containers and scratch storage.
+
+The `tools/propagate.py --checklist` selection uses `tools/test-areas.json` with SHA-256 `f124dcd8048337ee3be59f9bd09a2c22206f56bb2c7fb809929868ab1091155b`. The reference's `sandbox-ref-54` record supplies the evidence for the fixture-only shared suites.
+
+| Check | Result |
+| --- | --- |
+| Host unit checklist, `tests.test_reference_copy tests.test_alignment tests.test_agent_profile` | 47 tests, OK with one skip because the checkout's drvfs ancestors are not protected. The skipped profile test passed separately in Docgen on private native storage. |
+| `bash tests/run-runtime.sh --wrapper` | The default image was unavailable. The same runner with `ANTIGRAVITY_CONTAINER_IMAGE=localhost/docgen:1.0.0` ran all 13 synthetic wrapper tests and passed, including the offline qualification probe case. |
+| `bash tests/run-runtime.sh --setup-runtime` | Unavailable. The runner stopped at the missing Antigravity runtime image. |
+| `bash tests/run-runtime.sh --qualification` | Unavailable. The runner stopped at the missing Antigravity runtime image. |
+| `bash tests/run-runtime.sh` | Unavailable. The runner stopped at the missing Antigravity runtime image. A local fixture check verified unique workspace names and native temporary storage outside the worktree mount. |
+| `bash tests/run-runtime.sh --network` | Unavailable. The runner stopped at the missing Antigravity runtime image. The fixture inventory check passed in Docgen. |
+| Antigravity setup wrapper, image pins, and network fixture inventory | 21 passed in Python 3.12.3 in Docgen. An initial direct host run of the wrapper and setup fixtures failed on unprotected drvfs ancestors and passed when rerun on private native storage. |
+| Runtime and guard toolchain image preparation | The pinned Node and Alpine base pulls failed because Podman could not resolve `registry-1.docker.io`. Runtime image ID and build-inputs hash were unavailable. |
+| Session engine image preparation | The checklist's `--pull=never` build stopped at its missing pinned Quay base. |
+| Static checks | Tagged README and guide render check, `git diff --check`, Bash syntax, pinned ShellCheck, Python 3.9.25 syntax for the changed tests, and `openspec validate adopt-sandbox-ref-54 --strict` passed. PSScriptAnalyzer was unavailable because the package endpoint returned HTTP 502. |
+
+### README migration
+
+| Earlier content | Current location |
+| --- | --- |
+| Installation, systemd and foreground launch service, direct launches and diagnostics | README Quick Start, Linux guide and setup guide |
+| Network modes, mirror management, trust, and supported dependency clients | README Network Modes, mirror guide, setup guide, and network contract |
+| Google account and Gemini API-key authentication, persistent state, keyring migration, approval and internal sandbox behavior | Antigravity Notes and security guide |
+| Session engine, nested systemd, toolchain recipes and telling the agent | Toolchain guide and Antigravity Notes |
+| Windows install, arguments and environment, trust, and mirror and toolchain access | Windows guide, setup guide and Antigravity Notes |
+| Worktree scope, state and mount protections, and budgets | Security guide |
+| Runtime image, build inputs, updates and rollback | Linux and security guides, Antigravity Notes and image-pin tests |
+| Shared copy, wrapper responsibilities, and verification | `AGENTS.md`, network contract and validation record |
+
+Follow-up after closure:
+
+- WSL or native Linux, from the reference checkout: `bash tools/adoption-run.sh ../antigravity-container sandbox-ref-38 sandbox-ref-54`. Pending, including production qualification and the session engine cases.
+- Windows PowerShell 5.1 validation and Apple Silicon guided setup and launch. Pending.
+- Google account and Gemini API-key acceptance with the adopted release. Pending.
+
 ## Adoption of `sandbox-ref-38`: 2026-11-30
 
 Copied from `sandbox-container` tag `sandbox-ref-38` (commit `8f5495a`):

@@ -12,17 +12,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (PROFILE, WINDOWS_ENTRY, SetupError, launcher_paths, private,  # noqa: E402
                     same_or_inside, trusted, writable_mounts)
 import toolchains  # noqa: E402
-from toolchains import (WINDOWS_DRIVE, catalog_name, host_ca_bundle, locked,  # noqa: E402
+from toolchains import (WINDOWS_DRIVE, host_ca_bundle, locked,  # noqa: E402
                         saved_worktree_scope, windows_path, write_atomic)
 import mirror_policy  # noqa: E402
 from mirror import Client, Rejected  # noqa: E402
 from policy import PolicyError, fields, revision  # noqa: E402
 
-INSTALLATION = Path(__file__).resolve().parents[1]
-CATALOG = INSTALLATION / 'setup/mirror-catalog'
 LIBRARY = 'sandbox-mirrors'
 SELECTION = '.sandbox-mirrors.json'
-USAGE = 'usage: --container-mirror add <profile.json|name> | list | remove <name> | verify [<name>]'
+USAGE = 'usage: --container-mirror add <profile.json> | list | remove <name> | verify [<name>]'
 
 
 def library_path(env):
@@ -62,21 +60,21 @@ def read_json(path, limit, *, protected=False):
         return mirror_policy.decode(handle.read(limit + 1), limit)
 
 
-def load_profile(path, *, catalog=False, verify_trusted=True):
+def load_profile(path, *, verify_trusted=True):
     if verify_trusted:
         path = trusted(path)
     data = read_json(path, mirror_policy.MAX_PROFILE, protected=True)
-    return mirror_policy.profile(data, catalog=catalog)
+    return mirror_policy.profile(data)
 
 
-def profiles(directory, *, catalog=False):
+def profiles(directory):
     found = {}
     for path in sorted(directory.glob('*.json')):
         if not mirror_policy.is_name(path.stem):
             raise SetupError('Invalid mirror profile filename.')
         if path.is_symlink():
             raise SetupError(f'Mirror profile {path.stem} must be stored as a regular file.')
-        value = load_profile(path, catalog=catalog)
+        value = load_profile(path)
         if value['name'] != path.stem:
             raise SetupError(f'Mirror profile filename does not match its name: {path.stem}')
         found[value['name']] = value
@@ -86,11 +84,6 @@ def profiles(directory, *, catalog=False):
 def resolve_profile(argument, env, mounts):
     if env.get(WINDOWS_ENTRY) and (WINDOWS_DRIVE.match(argument) or argument.startswith(('\\\\', '//'))):
         argument = windows_path(argument)
-    if catalog_name(argument):
-        available = profiles(CATALOG, catalog=True)
-        if argument not in available:
-            raise SetupError('No catalog mirror profile with that name. Available: ' + (', '.join(available) or 'none'))
-        return available[argument]
     path = Path(argument).absolute()
     protected_mounts = list(mounts)
     if env.get(WINDOWS_ENTRY):
@@ -204,12 +197,11 @@ def main(argv, env=None):
         library = open_library(env, mounts)
         installed = installed_profiles(library)
         print(f'Mirror library: {library}')
+        if not installed:
+            print('No mirror profiles are installed.')
         for name, value in installed.items():
             default = 'yes' if value['default'] else 'no'
             print(f"{name}\t{value['revision']}\tdefault={default}\tinstalled")
-        for name in profiles(CATALOG, catalog=True):
-            if name not in installed:
-                print(f'{name}\tavailable')
     elif operation == 'remove' and len(args) == 1 and mirror_policy.is_name(args[0]):
         library = open_library(env, mounts)
         if not library.is_dir():

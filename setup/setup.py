@@ -1,5 +1,5 @@
 """Interactive operator setup. Never invoked by an ordinary sandbox launch."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -20,9 +20,10 @@ try:
 except ValueError as error:
     print('sandbox-egress: setup incomplete: ' + str(error), file=sys.stderr)
     sys.exit(1)
-from common import (BUDGETS, IMAGE_ID, MANIFEST, PROFILE, SetupError, absolute, defaults, endpoint_url, installation_directory,
-                    load, overlap, prepare_state, private, protect_mounts, read_preferences, runtime_environment,
-                    save, saved_delegation, source_identity, trusted, validate, writable_mounts)
+from common import (BUDGETS, IMAGE_ID, MANIFEST, PROFILE, SetupError, absolute, container_accessible, defaults,
+                    endpoint_url, installation_directory, label_for_containers, load, overlap, prepare_state, private,
+                    protect_mounts, read_preferences, runtime_environment, save, saved_delegation, source_identity,
+                    trusted, validate, writable_mounts)
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -171,7 +172,9 @@ def questionnaire():
         print('Review choices below; setup checks use these choices. Explicit environment overrides apply on later launches.')
     source_preferences = SOURCE / 'setup.json'
     previous = load(source_preferences, migrate=True) if source_preferences.exists() else defaults()
-    root = Path(path_question('Protected native installation directory', previous['installation']))
+    macos_root = os.environ.get('WRAPPER_MACOS_INSTALLATION')
+    root = Path(absolute(macos_root) if macos_root else
+                path_question('Protected native installation directory', previous['installation']))
     old = current_release(root)
     previous = load(old / 'setup.json', migrate=True) if old else defaults(root)
     if old and saved_delegation(read_preferences(old / 'setup.json')):
@@ -476,6 +479,15 @@ def planned_paths(value):
         raise SetupError('Place the managed command outside the installation root.')
     env = runtime_environment(value, root, overrides=False)
     protect_mounts(value, env)
+    if os.environ.get('WRAPPER_MACOS_INSTALLATION'):
+        sys.path.insert(0, str(SOURCE / 'launcher/macos'))
+        from guest import native_path
+        try:
+            for path in (root, value['command'], value['runtime_dir'], value['ca_bundle'], *writable_mounts(env)[1:]):
+                if path:
+                    native_path(path)
+        except ValueError as error:
+            raise SetupError(str(error)) from None
     prepare_state(env)
     if value['network'] in ('mirror', 'provider'):
         private(value['runtime_dir'])
@@ -511,21 +523,50 @@ def image_identity(name, env):
     return identity
 
 
-def build_image(release, recipe, tag, env, ca_bundle=''):
+def require_native_image(name, env):
+    reported = record(['podman', 'image', 'inspect', '--format', '{{.Os}} {{.Architecture}}', name], env)
+    operating_system, _, image_arch = reported.partition(' ')
+    native_arch = platform_rules.linux_architecture(os.uname().machine)
+    if not native_arch or operating_system != 'linux' or platform_rules.linux_architecture(image_arch) != native_arch:
+        raise SetupError(f'Image {name} has no verified native Linux {os.uname().machine} variant '
+                         f'(Podman reported {reported!r}).')
+
+
+def build_image(release, recipe, tag, env, ca_bundle='', *, selinux=False):
     # Pull the recipe's exact base before --pull=never builds. No pin substitutions.
     recipe_path = release / recipe
     bases = re.findall(r'^FROM\s+(\S+)', recipe_path.read_text(), re.MULTILINE)
     for base in bases:
         if not image_identity(base, env):
-            run(['podman', 'pull', base], env, timeout=None)
+            try:
+                run(['podman', 'pull', base], env, timeout=None)
+            except SetupError as error:
+                raise SetupError(f'Cannot acquire pinned base {base} for native Linux {os.uname().machine}.') from error
+        require_native_image(base, env)
     # The opted-in host CA bundle verifies build-time package fetches as a build
     # secret; it is mounted only for the RUN step and never stored in a layer.
-    secret = ['--secret', 'id=build-ca,src=' + ca_bundle] if ca_bundle else []
-    run(['podman', 'build', '--pull=never', *secret, '--tag', tag, '--file', recipe_path,
-         recipe_path.parent], env, timeout=None)
+    # Stage a private 0400 copy in a fresh directory (labeled on SELinux hosts)
+    # so custom host CA files work without relabeling the operator's file.
+    with ExitStack() as stack:
+        secret = []
+        if ca_bundle:
+            stage = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='.' + PROFILE.name + '-ca-')))
+            if selinux and not container_accessible(stage):
+                label_for_containers(stage)
+            staged = stage / 'build-ca.pem'
+            try:
+                data = Path(ca_bundle).read_bytes()
+            except OSError as error:
+                raise SetupError(f'Cannot read the host CA bundle {ca_bundle}: {error}') from None
+            staged.write_bytes(data)
+            staged.chmod(0o400)
+            secret = ['--secret', 'id=build-ca,src=' + str(staged)]
+        run(['podman', 'build', '--pull=never', *secret, '--tag', tag, '--file', recipe_path,
+             recipe_path.parent], env, timeout=None)
     identity = image_identity(tag, env)
     if not identity:
         raise SetupError('Built image is unavailable after preparation.')
+    require_native_image(identity, env)
     return identity
 
 
@@ -684,6 +725,7 @@ def prepare_engine(value, previous, release, env, images, refresh, changes, owne
     reuse = '' if refresh else images.get('engine', '')
     owned.append(tag)
     if reuse and previous and previous['engine_sources_sha256'] == identity:
+        require_native_image(reuse, env)
         run(['podman', 'tag', reuse, tag], maintenance)
         built = reuse
     else:
@@ -702,7 +744,7 @@ def prepare_engine(value, previous, release, env, images, refresh, changes, owne
     value['engine_image'], value['engine_sources_sha256'] = built, identity
 
 
-def prepare_artifacts(value, previous, release, env, images, refresh, changes, owned_tags=None):
+def prepare_artifacts(value, previous, release, env, images, refresh, changes, owned_tags=None, *, selinux=False):
     # owned_tags collects the tags named after this candidate release, which only
     # this run creates; setup removes them when the candidate is not activated.
     owned = owned_tags if owned_tags is not None else []
@@ -711,6 +753,7 @@ def prepare_artifacts(value, previous, release, env, images, refresh, changes, o
     runtime = '' if refresh else images['runtime']
     owned.append(candidate_tag)
     if runtime:
+        require_native_image(runtime, env)
         run(['podman', 'tag', runtime, candidate_tag], maintenance)
     else:
         changes.append('Runtime build requested; intermediate build images may remain under ' + candidate_tag)
@@ -739,8 +782,9 @@ def prepare_artifacts(value, previous, release, env, images, refresh, changes, o
             owned.append(PROFILE.image('toolchain', 'setup-' + release.name))
             toolchain = build_image(release, 'network/guard-build.Containerfile',
                                     PROFILE.image('toolchain', 'setup-' + release.name), maintenance,
-                                    value['ca_bundle'] if value['trust_ca'] else '')
+                                    value['ca_bundle'] if value['trust_ca'] else '', selinux=selinux)
         value['toolchain_image'] = toolchain
+        require_native_image(toolchain, env)
         run(['bash', release / 'network/build-guard.sh', release / 'network/bin'],
             maintenance | {'SANDBOX_GUARD_TOOLCHAIN': toolchain,
                            'SANDBOX_GUARD_SETUP_CIDFILE': str(release / 'network/bin' / ('.setup-guard.' + uuid.uuid4().hex))}, timeout=None)
@@ -753,8 +797,29 @@ def prepare_artifacts(value, previous, release, env, images, refresh, changes, o
             proxy = build_image(release, 'network/Containerfile',
                                 PROFILE.image('proxy', 'setup-' + release.name), maintenance)
         value['proxy_image'] = proxy
+        require_native_image(proxy, env)
     else:
         value['proxy_image'] = ''
+
+
+def selinux_enabled(env):
+    """Whether the verified engine confines containers with SELinux."""
+    output = record(['podman', 'info', '--format', '{{.Host.Security.SELinuxEnabled}}'], env)
+    if output not in ('true', 'false'):
+        raise SetupError('The Podman engine reported an unverifiable SELinux state.')
+    return output == 'true'
+
+
+def container_labels(value, root):
+    """Wrapper-owned directories sessions mount that confined containers cannot use yet.
+
+    These are the planned state directories and the toolchain library (design D4
+    of support-enforcing-selinux-sessions); operator workspaces are never listed.
+    A missing directory is listed unless its filesystem has a fixed context.
+    """
+    env = runtime_environment(value, root, overrides=False)
+    paths = [*writable_mounts(env)[1:], toolchains.library_path(env)]
+    return [path for path in dict.fromkeys(paths) if not container_accessible(path)]
 
 
 @contextmanager
@@ -810,8 +875,12 @@ def expected_budgets(value):
     return [str(record[key]) for key in ('memory', 'nano_cpus', 'pids')]
 
 
-def smoke(value, release):
+def smoke(value, release, selinux=False):
     with scratch_workspace() as workspace:
+        # The disposable workspace (and its worktree-mode parent) must be usable by
+        # confined containers; it is removed with the label afterwards.
+        if selinux and not container_accessible(workspace.parent):
+            label_for_containers(workspace.parent, recursive=True)
         smoke_in(value, release, workspace)
 
 
@@ -971,7 +1040,7 @@ def windows_entry():
 
 
 def path_guidance(command):
-    if windows_entry():
+    if windows_entry() or os.environ.get('WRAPPER_MACOS_INSTALLATION'):
         return
     directory = str(Path(command).parent)
     if directory not in os.environ.get('PATH', '').split(os.pathsep):
@@ -980,9 +1049,20 @@ def path_guidance(command):
         print('For future terminals, add that export line to your shell startup file (for example ~/.bashrc for Bash). Setup does not edit it.')
 
 
+def macos_command():
+    """The managed command the macOS entry installs on the Mac after a completed setup, if any."""
+    return os.environ.get('WRAPPER_MACOS_COMMAND', '') if os.environ.get('WRAPPER_MACOS_INSTALLATION') else ''
+
+
 def next_steps(command):
     if windows_entry():
         print('Start sessions with the Windows entry from a project directory on a Windows drive.')
+        return
+    if os.environ.get('WRAPPER_MACOS_INSTALLATION'):
+        if macos_command():
+            print('Start sessions with ' + shlex.quote(macos_command()) + ' from a shared project directory.')
+        else:
+            print('Start sessions with the macOS entry from a shared project directory.')
         return
     print('Launch from a workspace: ' + shlex.quote(command))
     print('Review/change setup: ' + shlex.quote(command) + ' --container-setup')
@@ -1032,6 +1112,9 @@ def main():
             print(f'  {key}: {value[key]}')
         if previous and Path(previous['command']).resolve() != Path(value['command']).resolve():
             print('  retire previous managed command after successful activation: ' + previous['command'])
+        if macos_command():
+            print('  macOS command: ' + macos_command() + ' (installed copy in ~/.local/lib/' + PROFILE.name
+                  + '/current, written on the Mac after activation)')
         if value['network'] == 'provider':
             print('  protected profile: ' + PROFILE.policy_profile(value['auth']))
         if value['network'] in ('mirror', 'provider'):
@@ -1049,6 +1132,12 @@ def main():
                 print(f'  agent {label} budget not enforced: ' + agent_budgets.cgroup_reason(controller, manager))
         if process != 'cgroup':
             print('  ' + process_notice('agent', process, kernel, value['pids_limit'], manager))
+        # On SELinux engines, confined sessions need the shared container label on
+        # the wrapper's own directories; the apply consent below covers it.
+        selinux = selinux_enabled(env)
+        labels = container_labels(value, root) if selinux else []
+        for path in labels:
+            print('  label for container use (SELinux, container_file_t:s0, recursive): ' + str(path))
         if value['network'] in ('mirror', 'provider'):
             if 'memory' not in enforced:
                 print('  proxy memory budget not enforced: ' + agent_budgets.cgroup_reason('memory', manager))
@@ -1059,6 +1148,8 @@ def main():
         print('Missing/selected images will be prepared; restricted mode includes a static guard and manifest.')
         print('Host pulls, package acquisition inside build images and build RUN steps are OUTSIDE runtime network filtering, including offline mode.')
         print('No host packages, credential imports, recursive permission repairs or shell-profile edits are performed.')
+        if labels:
+            print('Only the listed directories get container labels; workspaces are never relabeled.')
         if not yes('Apply this installation and authorize the listed host image maintenance?'):
             raise SetupError('Setup cancelled before installation/image preparation.')
         with installation_lock(root):
@@ -1078,13 +1169,19 @@ def main():
             for path, is_private in prepare_state(saved_env, create=True):
                 changes.append('Prepared or reused ' + ('private' if is_private else 'shared')
                                + ' state directory: ' + str(path))
+            library = toolchains.library_path(saved_env)
+            if library in labels:
+                toolchains.prepare_library(library, avoid=(root, *writable_mounts(saved_env)[1:]))
+            for path in labels:
+                label_for_containers(path, recursive=True)
+                changes.append('Labeled for container use (SELinux): ' + str(path))
             if value['network'] in ('mirror', 'provider'):
                 private(value['runtime_dir'], create=True)
-            prepare_artifacts(value, previous, candidate, env, images, refresh, changes, owned_tags)
+            prepare_artifacts(value, previous, candidate, env, images, refresh, changes, owned_tags, selinux=selinux)
             validate(value)
             save(candidate / 'setup.json', value)
             print('Checking the installed sandbox with no credentials or model request...')
-            smoke(value, candidate)
+            smoke(value, candidate, selinux)
             blocked = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM, signal.SIGHUP})
             try:
                 activate(root, candidate, Path(value['command']))

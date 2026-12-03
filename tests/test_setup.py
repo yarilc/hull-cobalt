@@ -46,13 +46,18 @@ spec.loader.exec_module(setup)
 
 
 def pty_run(command, env, cwd, answers, timeout=30):
-    """Wait for prompts before sending answers; never leave an interactive child."""
+    """Wait for prompts before sending answers; never leave an interactive child.
+
+    A None answer sends SIGTERM. Python's input() loses a signal that arrives
+    between its prompt and its read, which a loaded host makes likely, so the
+    signal is repeated while the child neither exits nor writes."""
     master, slave = pty.openpty()
     proc = subprocess.Popen(command, env=env, cwd=cwd, stdin=slave, stdout=slave, stderr=slave,
                             start_new_session=True)
     os.close(slave)
     output = b''
     offset = 0
+    signalled_at, signalled_size = None, 0
     deadline = time.monotonic() + timeout
     try:
         for prompt, answer in answers:
@@ -71,6 +76,7 @@ def pty_run(command, env, cwd, answers, timeout=30):
             offset = len(output)
             if answer is None:
                 proc.send_signal(signal.SIGTERM)
+                signalled_at, signalled_size = time.monotonic(), len(output)
             else:
                 os.write(master, answer.encode() + b'\n')
         while True:
@@ -87,6 +93,10 @@ def pty_run(command, env, cwd, answers, timeout=30):
                 output += chunk
             elif proc.poll() is not None:
                 break
+            elif (signalled_at is not None and len(output) == signalled_size
+                  and time.monotonic() - signalled_at >= 0.5):
+                proc.send_signal(signal.SIGTERM)
+                signalled_at = time.monotonic()
         return proc.wait(timeout=2), output.decode(errors='replace')
     finally:
         if proc.poll() is None:
@@ -96,7 +106,8 @@ def pty_run(command, env, cwd, answers, timeout=30):
 
 
 FAKE_PODMAN_TEMPLATE = r'''#!/usr/bin/env python3
-import json, os, sys
+import hashlib, json, os, sys
+from pathlib import Path
 args=sys.argv[1:]
 with open(os.environ['SETUP_TEST_LOG'], 'a') as output:
     output.write(json.dumps({'args':args, 'maintenance':os.environ.get('@MAINTENANCE@'),
@@ -110,6 +121,7 @@ if 'info' in args:
     elif 'CgroupManager' in template: print(os.environ.get('SETUP_TEST_CGROUP_MANAGER', 'systemd'))
     elif 'Host.Kernel' in template: print(os.environ.get('SETUP_TEST_KERNEL', '6.6.87.2-microsoft-standard-WSL2'))
     elif 'SECCOMPProfilePath' in template: print(os.environ.get('SETUP_TEST_SECCOMP', ''))
+    elif 'SELinuxEnabled' in template: print(os.environ.get('SETUP_TEST_SELINUX', 'false'))
     elif 'json .Host' in template:
         print(json.dumps({'kernel':'6.6.87.2-microsoft-standard-WSL2','arch':'amd64',
            'security':{'seccompEnabled':True,'selinuxEnabled':False,'apparmorEnabled':False}}))
@@ -118,9 +130,21 @@ elif args[0]=='version': print('4.9.3')
 elif args[:2]==['image','exists']:
     sys.exit(125 if os.environ.get('SETUP_TEST_FAIL')=='inspect' else 1 if os.environ.get('SETUP_TEST_MISSING')=='1' else 0)
 elif args[:2]==['image','inspect']:
-    print(os.environ.get('SETUP_TEST_TAG_COUNT','1') if 'RepoTags' in args[-2] else 'sha256:'+'a'*64)
+    if '{{.Os}} {{.Architecture}}' in args:
+        print(os.environ.get('SETUP_TEST_IMAGE_PLATFORM', 'linux ' + {'x86_64':'amd64','aarch64':'arm64'}[os.uname().machine]))
+    else:
+        print(os.environ.get('SETUP_TEST_TAG_COUNT','1') if 'RepoTags' in args[-2] else 'sha256:'+'a'*64)
 elif args[0] in ('build','pull','tag','untag'):
     if os.environ.get('SETUP_TEST_FAIL')==args[0]: sys.exit(125)
+elif args[0]=='run' and os.environ.get('SETUP_TEST_GUARD_OUTPUT'):
+    mounts = [args[i+1].rsplit(':', 2) for i, part in enumerate(args) if part == '--volume']
+    (source, _, _), (output_dir, _, _) = mounts
+    source, output_dir = Path(source), Path(output_dir)
+    with open(os.environ['SETUP_TEST_GUARD_OUTPUT'], 'w') as snapshot:
+        json.dump({'inputs': {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                              for path in source.iterdir()},
+                   'modes': [path.stat().st_mode & 0o777 for path in (source, output_dir)]}, snapshot)
+    (output_dir / 'sandbox-egress-guard').write_bytes(b'#!/bin/sh\n[ "$1" = --version ]\n')
 elif args[0]=='run' and '--cidfile' in args:
     with open(args[args.index('--cidfile')+1], 'w') as output: output.write('d'*64+'\n')
     sys.exit(17)
@@ -900,6 +924,34 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
             self.assertEqual(command in text, not windows)
             self.assertEqual('Start sessions with the Windows entry' in text, windows)
 
+    def test_macos_setup_lists_and_names_the_managed_mac_command(self):
+        # install-macos-managed-command, design D3: the macOS entry passes the Mac
+        # command for setup only; the plan lists it and the last step names it.
+        mac = '/Users/operator name/.local/bin/' + PROFILE.name
+        macos = {'WRAPPER_MACOS_INSTALLATION': str(self.base / 'installed'), 'WRAPPER_MACOS_COMMAND': mac}
+        printed, _, _, _, error = self.selinux_main(selinux=False, extra_env=macos)
+        self.assertIsNone(error)
+        self.assertIn('  macOS command: ' + mac + ' (installed copy in ~/.local/lib/' + PROFILE.name
+                      + '/current, written on the Mac after activation)', printed)
+        self.assertLess(printed.index('  macOS command: ' + mac + ' (installed copy in ~/.local/lib/' + PROFILE.name
+                                      + '/current, written on the Mac after activation)'),
+                        # Listed before the consent, which follows the image maintenance notice.
+                        next(index for index, line in enumerate(printed) if line.startswith('Missing/selected images')))
+        self.assertIn('Start sessions with ' + shlex.quote(mac) + ' from a shared project directory.', printed)
+        self.assertFalse([line for line in printed if 'macOS entry' in line or 'export PATH' in line])
+        command = str(self.base / 'bin' / COMMAND)
+        for env, expected in (({'WRAPPER_MACOS_INSTALLATION': '/guest/installation'},
+                               'Start sessions with the macOS entry from a shared project directory.'),
+                              ({'WRAPPER_MACOS_COMMAND': mac}, 'Launch from a workspace: ' + shlex.quote(command))):
+            with self.subTest(env=env), patch.dict(os.environ, self.env | env, clear=True), \
+                    patch('builtins.print') as output:
+                setup.next_steps(command)
+            text = [str(call.args[0]) for call in output.call_args_list]
+            self.assertIn(expected, text)
+            self.assertFalse([line for line in text if mac in line])
+        printed, _, _, _, _ = self.selinux_main(selinux=False)
+        self.assertFalse([line for line in printed if 'macOS command' in line])
+
     def test_activation_preserves_flat_install_and_supports_atomic_rerun(self):
         root, first = self.release()
         manual = root / WRAPPER
@@ -961,13 +1013,20 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
         self.assertEqual(identity, 'sha256:' + 'b' * 64)
         calls = self.calls()
         pull = next(c for c in calls if c['args'][0] == 'pull')
-        self.assertEqual(pull['args'][1], 'docker.io/library/alpine@sha256:c64c687cbea9300178b30c95835354e34c4e4febc4badfe27102879de0483b5e')
+        self.assertEqual(pull['args'][1], 'docker.io/library/alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc')
         build = next(c for c in calls if c['args'][0] == 'build')
         self.assertIn('--pull=never', build['args'])
         self.assertTrue(all(c['maintenance'] == '1' for c in calls))
         with patch.object(setup, 'image_identity', return_value='sha256:' + 'b' * 64):
             with self.assertRaises(common.SetupError):
                 setup.build_image(release, 'Containerfile', 'localhost/test:failure', env | {'SETUP_TEST_FAIL': 'build'})
+
+    def test_setup_refuses_pinned_base_from_another_architecture_before_build(self):
+        _, release = self.release()
+        env = self.env | {name('MAINTENANCE'): '1', 'SETUP_TEST_IMAGE_PLATFORM': 'linux s390x'}
+        with self.assertRaisesRegex(common.SetupError, 'no verified native Linux'):
+            setup.build_image(release, 'Containerfile', 'localhost/test:foreign', env)
+        self.assertFalse(any(call['args'][0] in ('build', 'pull') for call in self.calls()))
 
     def test_setup_ignores_launch_only_switches_and_installs_the_launcher(self):
         _, release = self.release()
@@ -1014,6 +1073,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
             with self.assertRaisesRegex(common.SetupError, 'unavailable after preparation'):
                 setup.build_runtime(release, 'localhost/test:missing', env)
 
+    @patch.object(setup, 'require_native_image', new=lambda *_: None)
     def test_runtime_build_receives_host_ca_only_when_trusted(self):
         _, release = self.release()
         bundle = self.base / 'bundle.pem'
@@ -1049,6 +1109,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
             setup.prepare_artifacts(value, None, third, self.env, {'runtime': ''}, True, [])
         self.assertEqual({call.args[4] if len(call.args) > 4 else '' for call in build.call_args_list}, {''})
 
+    @patch.object(setup, 'require_native_image', new=lambda *_: None)
     def test_candidate_tags_are_recorded(self):
         _, release = self.release()
         for runtime in ('a' * 64, ''):
@@ -1061,6 +1122,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
                 self.assertEqual(owned, [PROFILE.image('agent', 'setup-' + release.name),
                                          PROFILE.image('engine', 'setup-' + release.name)])
 
+    @patch.object(setup, 'require_native_image', new=lambda *_: None)
     def test_engine_image_and_seccomp_profile_are_prepared_in_every_mode(self):
         # container-setup: Mode-specific image and guard preparation / Engine image and profile recorded.
         _, release = self.release()
@@ -1136,7 +1198,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
         root = Path(self.value['installation'])
         value = self.value.copy()
 
-        def artifacts(value, previous, release, env, images, refresh, changes, owned_tags):
+        def artifacts(value, previous, release, env, images, refresh, changes, owned_tags, *, selinux=False):
             owned_tags.append(PROFILE.image('agent', 'setup-' + release.name))
             value['image'], value['image_id'] = owned_tags[-1], 'a' * 64
 
@@ -1173,6 +1235,210 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
                     # Toolchains are rechecked only with the selected new release.
                     self.assertEqual(order, ['activate', 'reverify'])
                     self.assertEqual(reverify.call_args.args[1].parent, root / 'releases')
+
+    # SELinux engines (support-enforcing-selinux-sessions, design D3 and D4) -----
+
+    def selinux_main(self, *, selinux=True, consent=True, accessible=(), label=None, extra_env=None):
+        """Run main() with an isolated state plan; returns (printed lines, label calls, smoke calls)."""
+        root = Path(self.value['installation'])
+        root.mkdir(parents=True, exist_ok=True)
+        value = self.value | {'state_dir': str(self.base / 'state'), 'config_dir': ''}
+        events = []
+        labeled = []
+
+        def record_label(path, *, recursive=False):
+            events.append('label')
+            labeled.append((Path(path), recursive))
+            if label:
+                label(path, recursive=recursive)
+
+        patches = dict(check_prerequisites=None, questionnaire=(value, None), planned_paths=root, owned_command=None,
+                       prepare_service=self.env, image_identity='', engine_delegation=(['cpu', 'memory', 'pids'],
+                                                                                       'systemd', '6.6'),
+                       prepare_state=[], validate=None, authenticate='none', prepare_artifacts=None,
+                       activate=None, reverify_toolchains=None, release_owned_tags=None, selinux_enabled=selinux)
+        printed = []
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, self.env | (extra_env or {}), clear=True))
+            stack.enter_context(patch.object(setup.sys.stdin, 'isatty', return_value=True))
+            stack.enter_context(patch.object(setup.sys.stdout, 'isatty', return_value=True))
+            for attribute, result in patches.items():
+                stack.enter_context(patch.object(setup, attribute, return_value=result))
+            stack.enter_context(patch.object(setup, 'yes', side_effect=[False, consent]))
+            stack.enter_context(patch.object(setup, 'label_for_containers', side_effect=record_label))
+            stack.enter_context(patch.object(setup, 'container_accessible',
+                                             side_effect=lambda path: Path(path) in accessible))
+            smoke = stack.enter_context(patch.object(setup, 'smoke', side_effect=lambda *args: events.append('smoke')))
+            stack.enter_context(patch('builtins.print', side_effect=lambda *args, **kwargs: printed.append(
+                ' '.join(map(str, args)))))
+            try:
+                setup.main()
+                error = None
+            except common.SetupError as raised:
+                error = raised
+        return printed, labeled, smoke, events, error
+
+    def test_selinux_setup_labels_wrapper_owned_directories_with_consent(self):
+        state = self.base / 'state'
+        library = self.home / '.local/share/sandbox-toolchains'
+        printed, labeled, smoke, events, error = self.selinux_main()
+        self.assertIsNone(error)
+        for path in (state, library):
+            self.assertIn('  label for container use (SELinux, container_file_t:s0, recursive): ' + str(path), printed)
+            self.assertIn('  Labeled for container use (SELinux): ' + str(path), printed)
+        self.assertIn('Only the listed directories get container labels; workspaces are never relabeled.', printed)
+        self.assertEqual(labeled, [(state, True), (library, True)])
+        # Setup creates the private library before labeling it, then labels before the smoke check.
+        self.assertTrue(library.is_dir())
+        self.assertEqual(library.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(events, ['label', 'label', 'smoke'])
+        self.assertTrue(smoke.call_args.args[2])
+        self.assertFalse([line for line in printed if str(self.workspace) in line or str(Path.cwd()) in line])
+
+    def test_selinux_setup_leaves_usable_directories_and_other_engines_unchanged(self):
+        state = self.base / 'state'
+        library = self.home / '.local/share/sandbox-toolchains'
+        for case, options in (('accessible', {'accessible': (state, library)}), ('no SELinux', {'selinux': False})):
+            with self.subTest(case=case):
+                printed, labeled, smoke, events, error = self.selinux_main(**options)
+                self.assertIsNone(error)
+                self.assertEqual(labeled, [])
+                self.assertFalse([line for line in printed if 'label' in line.lower()])
+                self.assertEqual(smoke.call_args.args[2], case == 'accessible')
+                self.assertFalse(library.exists())
+
+    def test_selinux_setup_cancelled_or_failed_labeling_stops_before_the_smoke_check(self):
+        printed, labeled, smoke, _, error = self.selinux_main(consent=False)
+        self.assertIn('cancelled', str(error))
+        self.assertTrue([line for line in printed if 'label for container use' in line])
+        self.assertEqual(labeled, [])
+        smoke.assert_not_called()
+        # The real helper, with a failing chcon on the engine PATH: setup stops with its error.
+        (self.bin / 'chcon').write_text('#!/bin/sh\necho "chcon: failed to change context: Operation not permitted" >&2\n'
+                                        'exit 1\n')
+        (self.bin / 'chcon').chmod(0o700)
+        real = common.label_for_containers
+        printed, labeled, smoke, _, error = self.selinux_main(label=lambda path, recursive: real(path, recursive=recursive))
+        self.assertIsInstance(error, common.SetupError)
+        self.assertIn('Operation not permitted', str(error))
+        self.assertEqual(len(labeled), 1)
+        smoke.assert_not_called()
+        self.assertFalse([line for line in printed if 'Labeled for container use' in line])
+
+    def test_selinux_smoke_labels_only_its_disposable_workspace(self):
+        enforced = patch.object(setup, 'engine_enforced', return_value=['cpu', 'memory', 'pids'])
+        enforced.start()
+        self.addCleanup(enforced.stop)
+        process = patch.object(setup, 'engine_process', return_value=('cgroup', 'systemd'))
+        process.start()
+        self.addCleanup(process.stop)
+        _, release = self.release()
+        for selinux in (True, False):
+            with self.subTest(selinux=selinux), patch.dict(os.environ, self.env, clear=True), \
+                    patch.object(setup, 'run', return_value='SANDBOX_SETUP_SMOKE_OK\n') as run, \
+                    patch.object(setup, 'label_for_containers') as label:
+                setup.smoke(self.value, release, selinux)
+                workspace = Path(run.call_args.kwargs['cwd'])
+                if selinux:
+                    label.assert_called_once_with(workspace.parent, recursive=True)
+                else:
+                    label.assert_not_called()
+                self.assertFalse(workspace.parent.exists())
+
+    def test_selinux_build_image_stages_host_ca_secret_and_cleans_up(self):
+        # support-selinux-toolchains-and-ca, design D3: build_image stages a 0400
+        # copy of ca_bundle in a temporary directory, labels the empty directory
+        # on SELinux engines, and removes it on success or failure.
+        _, release = self.release()
+        bundle = self.base / 'custom-ca.pem'
+        bundle.write_text('-----BEGIN CERTIFICATE-----\nsetup-ca\n-----END CERTIFICATE-----\n')
+        for selinux, build_fails in ((True, False), (False, False), (True, True)):
+            with self.subTest(selinux=selinux, build_fails=build_fails):
+                seen = []
+                labeled = []
+
+                def fake_run(command, env, timeout=None):
+                    if command[:2] == ['podman', 'build']:
+                        secret = command[command.index('--secret') + 1]
+                        self.assertTrue(secret.startswith('id=build-ca,src='))
+                        staged = Path(secret.split('src=', 1)[1])
+                        self.assertEqual(staged.name, 'build-ca.pem')
+                        self.assertNotEqual(staged, bundle.resolve())
+                        self.assertEqual(staged.stat().st_mode & 0o777, 0o400)
+                        self.assertEqual(staged.read_text(), bundle.read_text())
+                        seen.append(staged)
+                        if build_fails:
+                            raise common.SetupError('build failed')
+                    return ''
+
+                def fake_label(path, *, recursive=False):
+                    path = Path(path)
+                    self.assertFalse(recursive)
+                    self.assertEqual(list(path.iterdir()), [])
+                    labeled.append(path)
+
+                with patch.object(setup, 'image_identity', return_value='sha256:' + 'b' * 64), \
+                        patch.object(setup, 'require_native_image', new=lambda *_: None), \
+                        patch.object(setup, 'run', side_effect=fake_run), \
+                        patch.object(setup, 'container_accessible', return_value=False), \
+                        patch.object(setup, 'label_for_containers', side_effect=fake_label):
+                    if build_fails:
+                        with self.assertRaisesRegex(common.SetupError, 'build failed'):
+                            setup.build_image(release, 'network/guard-build.Containerfile', 'localhost/test:ca',
+                                              self.env, str(bundle), selinux=selinux)
+                    else:
+                        setup.build_image(release, 'network/guard-build.Containerfile', 'localhost/test:ca',
+                                          self.env, str(bundle), selinux=selinux)
+                self.assertEqual(len(seen), 1)
+                self.assertFalse(seen[0].parent.exists())
+                if selinux:
+                    self.assertEqual(labeled, [seen[0].parent])
+                else:
+                    self.assertEqual(labeled, [])
+
+        # prepare_artifacts forwards selinux=True into build_image for the guard toolchain.
+        value = self.value | {'network': 'mirror', 'endpoint': 'default', 'trust_ca': True,
+                              'ca_bundle': str(bundle), 'runtime_dir': str(self.base / 'egress')}
+        with patch.object(setup, 'run'), patch.object(setup, 'image_identity', return_value='sha256:' + 'b' * 64), \
+                patch.object(setup, 'require_native_image', new=lambda *_: None), \
+                patch.object(setup, 'build_image', return_value='b' * 64) as build:
+            setup.prepare_artifacts(value, None, release, self.env, {'runtime': ''}, True, [], selinux=True)
+        toolchain_call = next(c for c in build.call_args_list if c.args[1] == 'network/guard-build.Containerfile')
+        self.assertEqual(toolchain_call.args[4], str(bundle))
+        self.assertTrue(toolchain_call.kwargs.get('selinux'))
+
+    def test_container_accessible_rule(self):
+        mountinfo = self.base / 'mountinfo'
+        mountinfo.write_text('1 0 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw,seclabel\n'
+                             '2 1 0:40 / /var/share\\040x rw,relatime shared:2 - virtiofs vfs rw,'
+                             'context="system_u:object_r:nfs_t:s0"\n'
+                             '3 2 0:41 / /var/share\\040x/tmp rw - tmpfs tmpfs rw,seclabel\n')
+        self.assertTrue(common.fixed_context('/var/share x/project', mountinfo))
+        self.assertTrue(common.fixed_context('/var/share x', mountinfo))
+        self.assertFalse(common.fixed_context('/var/share x/tmp/cache', mountinfo))
+        self.assertFalse(common.fixed_context('/var/sharex', mountinfo))
+        self.assertFalse(common.fixed_context('/var', self.base / 'missing'))
+        contexts = {'shared': b'system_u:object_r:container_file_t:s0\0',
+                    'private': b'system_u:object_r:container_file_t:s0:c1,c2\0',
+                    'home': b'unconfined_u:object_r:default_t:s0\0'}
+        for case, context in contexts.items():
+            with self.subTest(case=case), patch.object(common.os, 'getxattr', return_value=context), \
+                    patch.object(common, 'fixed_context', return_value=False):
+                self.assertEqual(common.container_accessible(self.base), case == 'shared')
+        with patch.object(common.os, 'getxattr', side_effect=OSError(95, 'unsupported')), \
+                patch.object(common, 'fixed_context', return_value=True) as fixed:
+            self.assertTrue(common.container_accessible(self.base / 'missing'))
+            fixed.assert_called_once_with(self.base / 'missing')
+        tools = self.base / 'tools'
+        tools.mkdir()
+        log = self.base / 'chcon.log'
+        (tools / 'chcon').write_text('#!/bin/sh\necho "$@" >> "$CHCON_LOG"\n')
+        (tools / 'chcon').chmod(0o700)
+        with patch.dict(os.environ, {'PATH': f'{tools}:{os.environ["PATH"]}', 'CHCON_LOG': str(log)}):
+            common.label_for_containers(self.base / 'a b', recursive=True)
+            common.label_for_containers(self.base / 'c')
+        self.assertEqual(log.read_text().splitlines(),
+                         [f'-R -t container_file_t -l s0 -- {self.base}/a b', f'-t container_file_t -l s0 -- {self.base}/c'])
 
     def toolchain_manifests(self, **bases):
         """Installed toolchains in the default library, each verified on the given base."""
@@ -1238,6 +1504,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
         with patch.object(setup.subprocess, 'run', side_effect=subprocess.TimeoutExpired('verify', 1)):
             self.assertEqual(setup.run_toolchain_verify(release, 'go', {}).returncode, 1)
 
+    @patch.object(setup, 'require_native_image', new=lambda *_: None)
     def test_mode_specific_artifacts_and_scoped_maintenance(self):
         _, release = self.release()
         value = self.value.copy()
@@ -1299,6 +1566,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
         ignore.unlink()
         self.assertFalse(setup.proxy_reusable(previous, old, source=setup.SOURCE))
 
+    @patch.object(setup, 'require_native_image', new=lambda *_: None)
     def test_guard_reuse_requires_preflight_and_matching_source_identity(self):
         root, old = self.release()
         (old / 'network/bin').mkdir(mode=0o700)
@@ -2002,6 +2270,40 @@ exec python3 -c 'import os,signal; print(os.getpid(),flush=True); signal.pause()
             if proc.poll() is None:
                 proc.kill()
             proc.communicate()
+
+    def test_guard_packaging_mounts_only_private_staging_and_publishes_digest(self):
+        output = self.base / 'guard output'
+        output.mkdir(mode=0o700)
+        snapshot = self.base / 'compiler-inputs.json'
+        env = self.env | {MAINTENANCE: '1', 'SETUP_TEST_GUARD_OUTPUT': str(snapshot)}
+        result = subprocess.run(['bash', str(ROOT / 'network/build-guard.sh'), str(output)],
+                                env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        compile_args = next(call['args'] for call in self.calls() if call['args'][0] == 'run')
+        for arg in ('--network=none', '--read-only', '--userns=keep-id', 'sha256:' + 'a' * 64):
+            self.assertIn(arg, compile_args)
+        self.assertEqual(compile_args[compile_args.index('--user') + 1], f'{os.getuid()}:{os.getgid()}')
+        mounts = [compile_args[i + 1].rsplit(':', 2)
+                  for i, arg in enumerate(compile_args) if arg == '--volume']
+        (source, source_target, source_mode), (result_dir, result_target, result_mode) = mounts
+        self.assertEqual((source_target, source_mode), ('/guard-input', 'ro,Z'))
+        self.assertEqual((result_target, result_mode), ('/guard-output', 'rw,Z'))
+        staging = Path(source).parent
+        self.assertEqual(staging.parent, output.resolve())
+        self.assertEqual(Path(result_dir).parent, staging)
+        self.assertNotEqual(source, result_dir)
+        self.assertEqual(json.loads(snapshot.read_text()), {
+            'inputs': {name: hashlib.sha256((ROOT / 'network' / name).read_bytes()).hexdigest()
+                       for name in ('guard.c', 'guard_landlock.h', 'guard_seccomp.h')},
+            'modes': [0o700, 0o700],
+        })
+
+        guard = output / GUARD
+        digest = output / (GUARD + '.sha256')
+        self.assertEqual(set(output.iterdir()), {guard, digest})
+        self.assertEqual(guard.stat().st_mode & 0o777, 0o555)
+        self.assertEqual(digest.read_text(), f'{hashlib.sha256(guard.read_bytes()).hexdigest()}  {GUARD}\n')
 
     def test_compiler_failure_removes_only_setup_owned_container_and_artifacts(self):
         output = self.base / 'guard-output'

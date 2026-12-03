@@ -76,10 +76,10 @@ Container options:
   --container-git-worktree mount the parent of the current directory read/write
                          for Git worktrees; the container starts in the current directory
   --container-toolchain  manage the shared read-only toolchain library; must be first:
-                         add <recipe.json|name> | list | remove <name> | verify [<name>];
+                         add <recipe.json> | list | remove <name> | verify [<name>];
                          add pulls pinned images and downloads pinned archives itself
   --container-mirror     manage dependency mirror profiles; must be first:
-                         add <profile.json|name> | list | remove <name> | verify [<name>]
+                         add <profile.json> | list | remove <name> | verify [<name>]
   --container-help       show this wrapper help
 
 All other arguments are passed to @COMMAND@ (or to Bash in shell mode) unchanged.
@@ -140,10 +140,13 @@ Host GNU timeout is required. Shutdown is bounded to 20 seconds, with at most
 failures are reported without changing the session or first signal status.
 Engine verification replies must contain one record, with no terminator or a
 single final LF; extra blank or nonblank records stop startup before builds.
+The macOS entry reads @P@_MACOS_MACHINE for the local machine name and
+@P@_MACOS_INSTALL_DIR for the absolute guest installation directory.
 Network restriction requires a protected
 installation outside writable workspace/state trees and host Python 3. Eligible
-Linux/WSL2 x86_64 installations require a same-host Unix rootless Netavark
-service, Podman >= 4.9, standard OCI seccomp and usable Landlock ABI >= 3.
+Linux/WSL2 x86_64 and Apple Silicon Podman Machine Linux aarch64 installations
+require a same-host Unix rootless Netavark service, Podman >= 4.9, standard OCI
+seccomp, a matching native guard and usable Landlock ABI >= 3.
 Unsupported setups fail closed. Image pulls/build RUN steps remain outside
 runtime filtering and require separate maintenance authorization.
 Restricted startup requires a protected static guard and SHA-256 manifest in
@@ -242,7 +245,7 @@ core_arguments() {
     done
     # Toolchain management runs on the host and never starts a session.
     if [[ "${1:-}" == --container-toolchain ]]; then
-        [[ "${2:-}" != launch-env ]] || die 'usage: --container-toolchain add <recipe.json|name> | list | remove <name> | verify [<name>]'
+        [[ "${2:-}" != launch-env ]] || die 'usage: --container-toolchain add <recipe.json> | list | remove <name> | verify [<name>]'
         command -v python3 >/dev/null || die 'host Python 3 is required for the toolchain library'
         # shellcheck disable=SC2154 # wrapper_dir is set by the entry script.
         exec python3 -I "$wrapper_dir/setup/toolchains.py" "${@:2}"
@@ -317,9 +320,16 @@ core_settings() {
     script_path=$WRAPPER_PATH
     script_dir=${script_path%/*}
     # A launch from the Windows entry (WRAPPER_WINDOWS_ENTRY, set by the
-    # bootstrap) prepares the machine with setup from Windows.
+    # bootstrap) prepares the machine with setup from Windows; one from the
+    # macOS entry (WRAPPER_MACOS_INSTALLATION, set by launcher/macos/guest.py)
+    # with setup from the checkout on the Mac, whose host commands run in the
+    # machine.
+    label_step='label it with'
     if [[ -n "${WRAPPER_WINDOWS_ENTRY:-}" ]]; then
         setup_step="run $AGENT_NAME.ps1 --container-setup from Windows"
+    elif [[ -n "${WRAPPER_MACOS_INSTALLATION:-}" ]]; then
+        setup_step="run $AGENT_WRAPPER --container-setup from its checkout on the Mac"
+        label_step='label it inside the machine (podman machine ssh) with'
     else
         setup_wrapper=$WRAPPER_INVOKED
         [[ "$setup_wrapper" == /* ]] || setup_wrapper="$PWD/$setup_wrapper"
@@ -365,7 +375,7 @@ core_settings() {
     # Host Podman delegation was removed (session-container-engine): a leftover
     # exact opt-in stops every launch instead of silently starting without it.
     [[ "${cfg_PODMAN:-}" != 1 ]] \
-        || die "${P}_PODMAN=1: host Podman delegation was removed; add the images your tests need with --container-toolchain add, so that sessions get their own container engine (README: Container tests), then unset ${P}_PODMAN"
+        || die "${P}_PODMAN=1: host Podman delegation was removed; add the images your tests need with --container-toolchain add, so that sessions get their own container engine (see docs/toolchains.md), then unset ${P}_PODMAN"
     trust_host_ca=$(boolean "${P}_TRUST_HOST_CA" "${cfg_TRUST_HOST_CA:-}")
     [[ -z "${cfg_STATE_DIR:-}" || -z "${cfg_CONFIG_DIR:-}" ]] \
         || die "${P}_STATE_DIR conflicts with $AGENT_CONFIG_DIR_ENV; unset $AGENT_CONFIG_DIR_ENV to isolate state"
@@ -509,6 +519,8 @@ core_engine() {
         die 'remote Podman contexts are not supported; set CONTAINER_HOST to a local Unix socket'
     fi
 
+    selinux_enabled=0
+    container_labels=0
     ((build_only)) || core_engine_session
     caller_uid=$(id -u)
     caller_gid=$(id -g)
@@ -581,6 +593,20 @@ core_process_step() {
     [[ "$network_mode" != unrestricted ]] || process_command=("$init_program" -- "${process_command[@]}")
 }
 
+core_selinux_state() {
+    # On an SELinux engine, confined sessions and builds can use only host paths
+    # with the shared container label (design D5 of support-enforcing-selinux-sessions).
+    capture_response selinux_state engine info --format '{{.Host.Security.SELinuxEnabled}}' \
+        || die 'cannot query the engine SELinux state'
+    single_record selinux_state 'invalid engine SELinux state response'
+    # shellcheck disable=SC2154 # set by capture_response
+    case "$selinux_state" in
+        true) selinux_enabled=1 ;;
+        false) selinux_enabled=0 ;;
+        *) die 'invalid engine SELinux state response' ;;
+    esac
+}
+
 core_engine_session() {
     # A budget is enforced only when the verified engine reports its cgroup v2
     # controller as delegated. Unenforced budgets are not requested, are announced,
@@ -650,6 +676,11 @@ core_engine_session() {
             printf '%s: agent process budget not enforced: %s; %s\n' "$AGENT_NAME" "$(cgroup_reason pids)" "$process_reason" >&2
             ;;
     esac
+    core_selinux_state
+    # Launches label and check wrapper-owned directories; the qualification probe
+    # mounts the gate's own fresh scratch state, with private labels offline.
+    container_labels=$selinux_enabled
+    ((qualification_probe == 0)) || container_labels=0
     if [[ "$network_mode" != unrestricted ]]; then
         command -v python3 >/dev/null || die 'host Python 3 is required for restricted network policy validation'
         [[ "$remote" == true ]] || die 'restricted networking currently requires the tested same-host Unix service; local-engine enforcement is unverified'
@@ -668,6 +699,40 @@ core_engine_session() {
 }
 
 # Phase 3 (after the engine): state directories and CA bundle.
+
+# SELinux engines (design D3 and D5 of support-enforcing-selinux-sessions). A
+# host directory is usable by confined containers when it carries the shared
+# container label, type container_file_t at level s0, or lies on a filesystem
+# mounted with a fixed context= option (such as a Podman machine's host share).
+# Launches label only directories they create; setup labels the others.
+CONTAINER_FILE_TYPE=container_file_t
+container_accessible() {
+    local context options
+    context=$(stat -c '%C' -- "$1" 2>/dev/null) || context=''
+    [[ "$context" =~ ^[^:]+:[^:]+:$CONTAINER_FILE_TYPE:s0$ ]] && return 0
+    command -v findmnt >/dev/null || return 1
+    options=$(findmnt -n -o OPTIONS -T "$1" 2>/dev/null) || return 1
+    [[ "$options" != *$'\n'* && ",$options," == *,context=* ]]
+}
+
+# Give a directory this launch has just created, still empty, the shared label,
+# so the children it creates inherit it. A directory that inherited the label,
+# or lies on a fixed-context filesystem, is left as it is.
+label_new_directory() {
+    container_accessible "$1" && return 0
+    chcon -t "$CONTAINER_FILE_TYPE" -l s0 -- "$1" \
+        || die "cannot give the new directory the container label on this SELinux host: $1"
+}
+
+# Stop before container creation when a mounted wrapper-owned directory has no
+# usable label; the launch never relabels an existing directory.
+require_container_label() {
+    local path=$1 kind=$2 extra=${3:-} command
+    ((container_labels)) || return 0
+    container_accessible "$path" && return 0
+    printf -v command 'chcon -R -t %s -l s0 -- %q' "$CONTAINER_FILE_TYPE" "$path"
+    die "$kind has no container label on this SELinux host: $path; $setup_step, or $label_step: $command$extra"
+}
 core_state() {
     image="${cfg_IMAGE:-$AGENT_IMAGE:latest}"
     state_dir="${cfg_STATE_DIR:-}"
@@ -684,9 +749,14 @@ core_state() {
     }
 
     # The umask stays inside the subshell; the caller reports a failure.
+    # On an SELinux engine a directory the launch creates gets the shared
+    # container label before anything is created in it.
     create_private_directory() {
+        local created=0
+        [[ -e "$1" || -L "$1" ]] || created=1
         (umask 077; mkdir -p -- "$1") 2>/dev/null \
             || die "cannot create state directory: $1 (check its parent's permissions, or choose another directory)"
+        ((created == 0 || container_labels == 0)) || label_new_directory "$1"
     }
 
     # Resolve a state directory only after checking that the caller can enter
@@ -715,6 +785,8 @@ core_state_directories() {
         create_private_directory "$state_dir"
         state_dir=$(resolve_state_directory "$state_dir")
         private_directory "$state_dir"
+        # Checked before its children are created (labeled when this launch created it).
+        require_container_label "$state_dir" 'state directory'
         # Resolve before creating children so an existing parent symlink cannot
         # redirect configuration creation outside the dedicated application home;
         # every child, and the CA mount parent, stays inside it and private (M4).
@@ -734,12 +806,14 @@ core_state_directories() {
         create_private_directory "$config_dir"
         config_dir=$(resolve_state_directory "$config_dir")
         private_directory "$config_dir"
+        require_container_label "$config_dir" 'state directory'
         state_mounts+=(--volume "$config_dir:$AGENT_HOME/$AGENT_CONFIG_HOME:rw")
         writable_state+=("$config_dir")
         for relative in "${AGENT_SHARED_DIRS[@]}"; do
             create_private_directory "$HOME/$relative"
             shared_path=$(resolve_state_directory "$HOME/$relative")
             ((AGENT_PRIVATE_SHARED_DIRS == 0)) || private_directory "$shared_path"
+            require_container_label "$shared_path" 'state directory'
             state_mounts+=(--volume "$shared_path:$AGENT_HOME/$relative:rw")
             writable_state+=("$shared_path")
         done
@@ -762,6 +836,7 @@ core_readonly_state() {
         [[ "$relative" != "$AGENT_CONFIG_HOME" ]] || source=$config
         [[ -d "$source" ]] || die "read-only state needs an existing directory: $source"
         source=$(resolve_state_directory "$source")
+        require_container_label "$source" 'state directory'
         state_mounts+=(--volume "$source:$AGENT_HOME/$relative:ro")
     done
 }
@@ -809,13 +884,32 @@ core_build_inputs_hash() {
     build_hash=${sum%% *}
 }
 
+core_require_native_image() {
+    local platform image_platform expected
+    platform=$(uname -m) || die 'cannot determine native Linux architecture'
+    case "$platform" in
+        x86_64|amd64) expected='linux amd64' ;;
+        aarch64|arm64) expected='linux arm64' ;;
+        *) die "native Linux image architecture is unsupported: $platform" ;;
+    esac
+    capture_response image_platform engine image inspect --format '{{.Os}} {{.Architecture}}' "$1" \
+        || die "cannot inspect the native platform of image $1"
+    single_record image_platform "invalid image platform response: $1"
+    # shellcheck disable=SC2154 # set by capture_response
+    [[ "$image_platform" == "$expected" ]] \
+        || die "image $1 requires a native $expected variant; Podman reported: $image_platform"
+}
+
+build_ca_stage=''
+cleanup_build_ca() {
+    [[ -z "$build_ca_stage" ]] || rm -rf -- "$build_ca_stage"
+    build_ca_stage=''
+}
+
 core_build_image() {
     local keyword base stage stages=' ' build_args=()
     core_build_inputs_hash
     build_secret=()
-    if [[ -n "$ca_bundle" ]]; then
-        build_secret=(--secret "id=build-ca,src=$ca_bundle")
-    fi
     if ((build_image == 0)); then
         if engine image exists "$image"; then
             capture_response image_hash engine image inspect --format '{{index .Labels "build-inputs-hash"}}' "$image" \
@@ -824,6 +918,7 @@ core_build_image() {
             # shellcheck disable=SC2154 # set by capture_response
             [[ "$image_hash" == "$build_hash" ]] \
                 || die "image $image is stale for the current build inputs (image ${image_hash:-unlabeled}, inputs $build_hash); rebuild it with exact ${P}_MAINTENANCE=1 and --container-build"
+            core_require_native_image "$image"
             return
         else
             image_status=$?
@@ -836,22 +931,48 @@ core_build_image() {
     # Pull each exact external base once; later stages may name earlier ones.
     while read -r keyword base _ stage _; do
         [[ "${keyword^^}" == FROM && -n "$base" ]] || continue
-        if [[ "$stages" != *" $base "* ]] && ! engine image exists "$base"; then
-            podman pull "$base" </dev/null || die "cannot pull build base: $base"
+        if [[ "$stages" != *" $base "* ]]; then
+            if engine image exists "$base"; then
+                :
+            else
+                image_status=$?
+                [[ "$image_status" == 1 ]] || die "cannot inspect build base: $base"
+                podman pull "$base" </dev/null || die "cannot pull build base $base for native Linux $(uname -m)"
+            fi
+            core_require_native_image "$base"
         fi
         [[ -z "$stage" ]] || stages+="$stage "
     done <"$script_dir/Containerfile"
     for keyword in "${agent_build_args[@]}"; do
         build_args+=(--build-arg "$keyword")
     done
+    if [[ -n "$ca_bundle" ]]; then
+        ((build_only == 0)) || core_selinux_state
+        build_ca_stage=$(umask 077; mktemp -d) \
+            || die 'cannot create a private build CA stage directory'
+        trap 'cleanup_build_ca' EXIT
+        trap 'cleanup_build_ca; exit 130' INT
+        trap 'cleanup_build_ca; exit 143' TERM
+        trap 'cleanup_build_ca; exit 129' HUP
+        ((selinux_enabled == 0)) || label_new_directory "$build_ca_stage"
+        (umask 077; cat -- "$ca_bundle" >"$build_ca_stage/build-ca.pem" \
+            && chmod 0400 -- "$build_ca_stage/build-ca.pem") \
+            || die "cannot stage the host CA bundle: $ca_bundle"
+        build_secret=(--secret "id=build-ca,src=$build_ca_stage/build-ca.pem")
+    fi
     build_status=0
     podman build --pull=never --format docker "${build_secret[@]}" "${build_args[@]}" \
         --label "build-inputs-hash=$build_hash" --tag "$image" --file "$script_dir/Containerfile" "$script_dir" \
         </dev/null || build_status=$?
+    cleanup_build_ca
+    if [[ -n "$ca_bundle" ]]; then
+        trap - EXIT INT TERM HUP
+    fi
     if ((build_status)); then
         printf '%s: image build failed: %s (status %s)\n' "$AGENT_NAME" "$image" "$build_status" >&2
         exit "$build_status"
     fi
+    core_require_native_image "$image"
 }
 
 # Agent mounts (agent_mounts): read-only binds of existing host paths and small
@@ -1054,6 +1175,8 @@ core_mounts_image() {
         for core_path in "${writable_state[@]}"; do
             toolchain_avoid+=(--avoid "$core_path")
         done
+        # On an SELinux engine a library created by this launch is labeled first.
+        ((container_labels == 0)) || toolchain_avoid+=(--selinux)
         toolchain_output=$(python3 -I "$script_dir/setup/toolchains.py" launch-env "${toolchain_avoid[@]}") \
             || die "toolchain library check failed; set ${P}_TOOLCHAINS=0 to start without it"
         while IFS=$'\t' read -r toolchain_kind toolchain_first toolchain_second; do
@@ -1067,6 +1190,7 @@ core_mounts_image() {
             esac
         done <<<"$toolchain_output"
         [[ "$toolchain_library" == /* ]] || die 'toolchain library check returned no library'
+        require_container_label "$toolchain_library" 'toolchain library' ", or set ${P}_TOOLCHAINS=0"
     fi
     # A library with images gives the session a private container engine
     # (session-container-engine); its image is named after the agent image.
@@ -1077,8 +1201,8 @@ core_mounts_image() {
         engine_image_name=${cfg_ENGINE_IMAGE:-$AGENT_IMAGE-engine:latest}
         engine image exists "$engine_image_name" \
             || die "the container engine image $engine_image_name is missing; rerun --container-setup to prepare it, or set ${P}_TOOLCHAINS=0"
+        core_require_native_image "$engine_image_name"
         engine_mounts=(--mount "$workspace_mount")
-        ((trust_host_ca == 0)) || engine_mounts+=(--ca-bundle "$ca_bundle")
     fi
 
     # Restricted sessions use the shared helper; this wrapper keeps only the
@@ -1118,6 +1242,13 @@ core_mounts_image() {
             qualification_inputs=(--probe --token "$qualification_token" --workspace "$workspace"
                 --qualification-input "${cfg_QUALIFICATION_INPUT:-}")
             [[ "$qualification_tls" != 1 ]] || qualification_inputs+=(--tls)
+            if [[ "$network_mode" == offline ]]; then
+                # prepare has verified these sources are the empty, gate-owned state directories.
+                local state_mount_index
+                for ((state_mount_index=1; state_mount_index<${#state_mounts[@]}; state_mount_index+=2)); do
+                    state_mounts[state_mount_index]+=,Z
+                done
+            fi
         fi
     fi
 
@@ -1195,7 +1326,6 @@ core_mounts_image() {
     fi
     ((run_timeout == 0)) || container_args+=(--timeout "$run_timeout")
     [[ ! -t 0 || ! -t 1 ]] || container_args+=(--tty)
-    ((trust_host_ca == 0)) || container_args+=(--volume "$ca_bundle:$AGENT_HOME/ca/bundle.pem:ro")
     # Unrestricted sessions run the image entrypoint, so --init reaps orphans;
     # the guard rejects its mount below /run, so restricted sessions cannot (U12).
     ((restricted)) || container_args+=(--init)
@@ -1227,6 +1357,7 @@ diagnostics_pid=''
 diagnostics_fd=''
 create_pid=''
 session_dir=''
+release_stage=''
 session_token=''
 cid_file=''
 create_output=''
@@ -1425,6 +1556,7 @@ shutdown() {
                 --container "${container_id:-unknown}" || true
         fi
         rm -rf -- "$session_dir"
+        [[ -z "$release_stage" ]] || rm -rf -- "$release_stage"
     fi
     exit "$primary_status"
 }
@@ -1605,6 +1737,19 @@ core_create_start() {
     else
         session_dir=$(umask 077; mktemp -d)
     fi
+    # On an SELinux engine the session files mounted into the proxy, the agent
+    # and the session engine need the shared label (design D1 of
+    # support-selinux-egress-sessions). The directory belongs to this launch,
+    # qualification probes included, and is still empty here.
+    ((selinux_enabled == 0)) || label_new_directory "$session_dir"
+    staged_ca_bundle=''
+    if ((trust_host_ca)); then
+        staged_ca_bundle=$session_dir/ca-bundle.pem
+        (umask 077; cat -- "$ca_bundle" >"$staged_ca_bundle" && chmod 0400 -- "$staged_ca_bundle") \
+            || die "cannot stage the host CA bundle: $ca_bundle"
+        container_args+=(--volume "$staged_ca_bundle:$AGENT_HOME/ca/bundle.pem:ro")
+        [[ -z "$engine_store" ]] || engine_mounts+=(--ca-bundle "$staged_ca_bundle")
+    fi
     session_token=${session_dir##*/}
     printf '%s: network mode=%s\n' "$AGENT_NAME" "$network_mode" >&2
     if [[ "$network_mode" != unrestricted ]] && ((qualification_probe == 0)); then
@@ -1646,9 +1791,15 @@ core_create_start() {
                 application=("$AGENT_EXEC" "${args[@]}")
             fi
         fi
+        # The session mounts staged copies of the release files (design D1 of
+        # support-enforcing-selinux-sessions). They live beside the release, on
+        # the filesystem the guard probe ran from: a rootless bind mount keeps
+        # its source's noexec, and the offline session directory is in TMPDIR.
+        release_stage=$(umask 077; mktemp -d -- "${script_dir%/*}/.$AGENT_NAME-session.XXXXXXXXXXXX") \
+            || die "cannot create a private release stage beside $script_dir"
         "${session_helper[@]}" agent-args --installation "$script_dir" --mode "$network_mode" \
-            --session "$session_dir" --guard-digest "$guard_digest" "${qualification_inputs[@]}" \
-            -- "${application[@]}" >"$session_dir/agent.args"
+            --session "$session_dir" --stage "$release_stage" --guard-digest "$guard_digest" \
+            "${qualification_inputs[@]}" -- "${application[@]}" >"$session_dir/agent.args"
         mapfile -d '' -t restricted <"$session_dir/agent.args"
         [[ "${restricted[0]:-}" =~ ^[0-9]+$ ]] || die 'invalid restricted session arguments'
         container_args+=("${restricted[@]:1:${restricted[0]}}")
@@ -1670,6 +1821,9 @@ core_create_start() {
         printf '%s' "$((10#$now - ${1:-0}))"
     }
     started_at=$(elapsed_centiseconds)
+    # released: the current name already had its one extra create after the
+    # engine reported it absent behind a failed create.
+    local name_status=0 released=0
     for ((attempt=0; attempt<20; attempt++)); do
         name="$prefix-$next_index"
         cid_file=$session_dir/$attempt.cid
@@ -1695,22 +1849,42 @@ core_create_start() {
         else
             create_status=$?
             create_pid=''
-            if [[ ! -s "$cid_file" && ! -s "$create_output" ]] && creation_lookup container exists "$name" \
-                && creation_lookup inspect --type container --format "{{index .Config.Labels \"$ownership_label\"}}" "$name"; then
-                if [[ $(<"$session_dir/lookup") != "$session_token" ]]; then
+            if [[ ! -s "$cid_file" && ! -s "$create_output" ]]; then
+                # No ID was published: the name's state tells a collision from an
+                # unrelated failure. Only exit status 1 confirms an absent name; a
+                # timeout (124) or an engine error leaves it unconfirmed.
+                name_status=0
+                creation_lookup container exists "$name" || name_status=$?
+                if ((name_status == 0)); then
+                    if creation_lookup inspect --type container \
+                        --format "{{index .Config.Labels \"$ownership_label\"}}" "$name"; then
+                        if [[ $(<"$session_dir/lookup") != "$session_token" ]]; then
+                            creation_pending=0
+                            next_index=$((next_index + 1))
+                            released=0
+                            continue
+                        fi
+                        # This session's own container behind a failed create is never a
+                        # collision: shutdown removes it, or reports it unresolved.
+                        owned_collision=1
+                        cat -- "$create_error" >&2
+                        exit "$create_status"
+                    fi
+                    # The ownership lookup failed: the name may have gone in between.
+                    name_status=0
+                    creation_lookup container exists "$name" || name_status=$?
+                fi
+                if ((name_status == 1 && released == 0)); then
+                    # Another session's container held the name and was removed
+                    # before the lookup: create the same name once more. A second
+                    # failure with the name absent is not about the name.
+                    released=1
                     creation_pending=0
-                    next_index=$((next_index + 1))
                     continue
                 fi
-                # This session's own container behind a failed create is never a
-                # collision: shutdown removes it, or reports it unresolved.
-                owned_collision=1
-                cat -- "$create_error" >&2
-                exit "$create_status"
-            else
-                cat -- "$create_error" >&2
-                exit "$create_status"
             fi
+            cat -- "$create_error" >&2
+            exit "$create_status"
         fi
     done
     [[ -n "$container_id" ]] || die 'could not reserve a container name after 20 attempts'
