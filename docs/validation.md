@@ -1,5 +1,56 @@
 # Validation record
 
+## Adoption of `sandbox-ref-55` (2026-12-03)
+
+Copied from `sandbox-container` tag `sandbox-ref-55` (commit `2239158`, `22391588aaca1e6d65092c23850324059a534f8a`): `launcher/core.sh`, `launcher/macos/entry.py`, `launcher/macos/guest.py`, `launcher/windows/core.ps1`, `setup/launch.py`, `setup/setup.py`, `tests/test_macos_launcher.py`, `tests/test_setup.py` and `tests/windows/shim_tests.ps1`.
+- No shared file was added, removed or left unadopted.
+- The `tests/test_reference_copy.py` manifest moved to the tag. The tag references in `AGENTS.md`, `docs/setup.md` and `docs/network-contract.md` moved too, and `README.md`, `docs/macos.md` and `docs/windows.md` were re-rendered.
+- `../sandbox-container` has no local `sandbox-ref-54` tag. `tools/propagate.py --apply` therefore ran from a disposable `sandbox-container` clone with that tag recreated at `c712cd3`; the clone was then deleted.
+- The Bash and PowerShell entries already matched the tag. The Darwin dispatch named in the propagation follow-up is already present.
+- `RuntimeTests` already stages under a native `TMPDIR`, which satisfies `fix-runtime-ca-staging-path`.
+
+The adoption brings basic `--container-setup` and the full questionnaire as `--container-advanced-setup`:
+- Basic setup selects provider with `account`, or a saved `gemini`, and saves `ANTIGRAVITY_YOLO=1`. It asks only the budget and CA questions and refreshes without refresh or apply questions.
+- Basic setup does not offer the Google sign-in; it names the command that starts `agy` for it.
+- Both commands record the provider and mirror acknowledgements in `<installation>/network-acknowledgements.json`.
+
+Antigravity's own changes:
+- `tests/test_setup_wrapper.py` routes the full-questionnaire tests to advanced setup and covers both flags. The mirror acknowledgement test now checks decline, the recorded acceptance, a rerun without the notice and the separate provider notice.
+- Four new basic tests cover the `provider`/`account`/`google-account`/YOLO plan, acknowledgement reuse after a failed refresh, refusal without a service, a saved `gemini` method, and the pending sign-in action on Linux and Windows.
+- `tests/test_setup_runtime.py` drives advanced setup and answers each acknowledgement only while it is unrecorded.
+- `docs/setup.md` and `AGENTS.md` describe both commands.
+
+### Working session
+
+- Linux `aarch64` (`7.2.11-300.fc45.aarch64`). Podman client 4.3.1 uses a rootless Podman 6.2.0 engine (`cgroupfs`) at `CONTAINER_HOST=tcp://127.0.0.1:2375`. Host Python is 3.11.2.
+- Docgen `localhost/docgen:1.0.0` (Python 3.12.3) ran the suites as uid 501 with `SANDBOX_TEST_TMPDIR` on the workspace mount. Rocky 9 `21dfb2320b56` (Python 3.9.25) compiled the changed Python files.
+- Host processes cannot create `AF_UNIX` sockets. Neither the host nor the engine can resolve `registry-1.docker.io`.
+- All checks shared that one engine and the workspace mount. The agent ran independent suites as parallel processes itself rather than on subagents.
+
+The `tools/propagate.py --checklist` selection uses `tools/test-areas.json` with SHA-256 `f124dcd8048337ee3be59f9bd09a2c22206f56bb2c7fb809929868ab1091155b`. The reference's `sandbox-ref-55` record supplies the evidence for the fixture-only shared suites.
+
+| Check | Result |
+| --- | --- |
+| Host unit checklist, `tests.test_reference_copy tests.test_alignment tests.test_agent_profile` | 47 tests, OK with one skip: the profile overlap test needs protected native ancestors. All 21 profile tests, that one included, passed in Docgen on a private tmpfs. |
+| `bash tests/run-runtime.sh --setup-runtime`, `--qualification`, `--wrapper`, default and `--network` | Unavailable. Each runner stopped at the missing `localhost/antigravity-cli:latest`. The image could not be built because the engine cannot resolve `registry-1.docker.io` for the pinned Node base. `--wrapper` with `ANTIGRAVITY_CONTAINER_IMAGE=localhost/docgen:1.0.0` stopped at import with `PermissionError` on the runner's native volume, and did the same on `main`. |
+| Antigravity setup wrapper suite, `tests.test_setup_wrapper` (Docgen) | 14 tests, 13 passed, including the four new basic tests. The mirror test passed its decline, recorded-acceptance and provider-notice steps; its final plan step stopped at `Unsupported restricted platform` because the shared fake engine reports `amd64` on this `aarch64` host. `main` fails that test with the same message. In a disposable copy with the fake engine reporting the host architecture, all 14 passed. |
+| `tests/test_setup_runtime.py` | Python 3.9.25 compile and Docgen import through `discover -s tests` passed (5 tests skipped without the runtime runner). The real-engine run is unavailable with the runner modes above. |
+| Adopted `tests.test_setup` (Docgen, alone) | 109 tests, including the six new `sandbox-ref-55` tests, which passed. The same seven failure entries in five tests also fail on `main` (103 tests): platform eligibility with the `amd64` fake engine, `OSError: [Errno 9] Bad file descriptor` and the SELinux label mock. |
+| Adopted `tests/test_macos_launcher.py` (Docgen, `discover -s tests`) | 19 tests passed in three runs alone. In a run in parallel with three other Docgen suites on the same mount, one test hit `EACCES` while reading the fixture copy; `main` passed its 17 tests in that run. |
+| `tests.test_wrapper` (Docgen, synthetic) | Unchanged by this adoption. 13 tests with 15 failure entries, all `ineligible restricted platform` from the `amd64` fake engine; `main` has the same set. With the fake engine reporting the host architecture, the offline cases passed and the mirror and provider cases stopped at `AF_UNIX path too long` because of the long workspace path. |
+| Static checks | Tagged README and guide render check, `git diff --check`, `bash -n` for the entry, agent part, core, runner and `container-entrypoint.sh`, Python 3.9.25 `py_compile` of the nine changed Python files, and `openspec validate adopt-sandbox-ref-55 --strict` passed. |
+| `bash ../sandbox-container/tools/shellcheck.sh .` | Unavailable: the pinned `docker.io/koalaman/shellcheck` image could not be pulled (`registry-1.docker.io` name resolution). |
+| `bash ../sandbox-container/tools/powershell.sh .` | Unavailable: the PSScriptAnalyzer package endpoint returned HTTP 502. |
+
+Follow-up after closure:
+
+- WSL or native Linux, from the reference checkout: `bash tools/adoption-run.sh ../antigravity-container sandbox-ref-54 sandbox-ref-55`. This includes production qualification, the session engine cases and the setup runtime acceptance with persistent acknowledgements. Pending.
+- Apple Silicon `libkrun` Podman Machine: `--container-setup`, `--container-advanced-setup` and session launch with the macOS checklist. Pending.
+- Windows PowerShell 5.1 validation, `--container-install` with basic setup, and the first Google sign-in through `antigravity-container.ps1`. Pending.
+- Google account sign-in after basic setup, the advanced sign-in offer and the Gemini API key with the adopted release. Pending.
+- ShellCheck and PSScriptAnalyzer with the pinned tools. Pending.
+- Report to `sandbox-container`: the shared fake engines in `tests/test_setup.py` and `tests/fake_podman.py` always report architecture `amd64`, which blocks restricted setup and wrapper paths on `aarch64` runners. Pending.
+
 ## Adoption of `sandbox-ref-54` (2026-12-03)
 
 The shared copy and manifest now point to `c712cd3b3eff0175f8ba767ebc940c52bdeb98f2`. Propagation changed 36 shared files, added the two macOS launcher files and their test, and removed 12 bundled catalog files. The thin Bash entry gained the tagged Darwin dispatch. The PowerShell entry remains byte-identical to the tag.

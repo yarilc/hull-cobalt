@@ -78,7 +78,8 @@ antigravity-container
 | Work inside a Git worktree (mounts parent directory) | `antigravity-container --container-git-worktree` |
 | Add or list host toolchains | `antigravity-container --container-toolchain add <recipe.json>` / `list` |
 | Add or list dependency mirror profiles | `antigravity-container --container-mirror add <profile.json>` / `list` |
-| Reconfigure settings or refresh after an update | `antigravity-container --container-setup` (Windows: `.\antigravity-container.ps1 --container-install`) |
+| Run basic setup or refresh after an update | `antigravity-container --container-setup` (Windows: `.\antigravity-container.ps1 --container-install`) |
+| Choose networking, paths and other setup options | `antigravity-container --container-advanced-setup` |
 | Show all options and environment variables | `antigravity-container --container-help` |
 
 ## Network Modes
@@ -316,4 +317,4 @@ The launch service must be a same-host Unix endpoint such as `unix:///run/user/1
 
 **Contracts & maintainers:** [Setup reference](docs/setup.md) · [Network contract](docs/network-contract.md) · [Validation record](docs/validation.md)
 
-Shared components and user guides adopted from `sandbox-container` `sandbox-ref-54`.
+Shared components and user guides adopted from `sandbox-container` `sandbox-ref-55`.

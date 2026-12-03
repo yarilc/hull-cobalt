@@ -32,6 +32,7 @@ antigravity-container --container-shell -c 'git status'
 antigravity-container --container-setup
 ```
 
+- **Choose installation settings:** run `antigravity-container --container-advanced-setup`. Installation paths, state paths and the Podman endpoint in this questionnaire refer to the Linux distribution inside the selected machine.
 - **Finish after a failed setup:** if setup fails after the copy, complete it with `antigravity-container --container-setup`.
 - **Update:** rerun `.\antigravity-container.ps1 --container-install` from a newer checkout (never while setup is running from the installed copy; the installed command refuses to install itself).
 - **Uninstall:** run `antigravity-container --container-uninstall` to remove the `PATH` entry and `%LOCALAPPDATA%\Programs\antigravity-container`. The installation inside the Podman Machine stays until the machine is reset. If a WSL process still holds the folder open, run `wsl --shutdown` first.
@@ -81,7 +82,7 @@ podman machine set --import-native-ca
 podman machine start
 ```
 
-Podman imports Windows CAs into the machine's system bundle on every start. Then run `--container-setup` and enable host CA trust using the proposed system bundle (see [docs/mirrors.md](mirrors.md#trusting-a-host-ca)). Re-enable `--import-native-ca` and rerun setup if you recreate the machine.
+Podman imports Windows CAs into the machine's system bundle on every start. Then run `--container-setup` and enable host CA trust with the imported bundle path inside the Linux machine (use the displayed path if it exists there) (see [docs/mirrors.md](mirrors.md#trusting-a-host-ca)). Re-enable `--import-native-ca` and rerun setup if you recreate the machine.
 
 ## Toolchains & Mirrors on Windows
 

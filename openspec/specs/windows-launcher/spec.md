@@ -73,22 +73,26 @@ The entry SHALL look for the installation at `.local/lib/<name>` under the selec
 - **THEN** the launch uses that installation
 
 ### Requirement: Setup from the Windows checkout
-`<name>.ps1 --container-setup` SHALL run the interactive setup of the folder the entry runs from, a checkout or the installed copy, inside the selected distribution, which installs the release, preferences, images and managed command there. Combined with any other argument, the entry SHALL refuse it with usage guidance before running WSL. After setup, the entry SHALL state that sessions start with `<name>.ps1` from a project directory.
+The Windows entry SHALL run basic or advanced setup in the selected distribution from the checkout or installed copy it was invoked from. Each setup option SHALL be used alone and SHALL run interactively. Invalid combinations SHALL fail before WSL runs. On success the entry SHALL show how to start sessions from a Windows project directory.
 
 #### Scenario: First setup on Windows
 - **WHEN** the user runs `<name>.ps1 --container-setup` in an interactive terminal
-- **THEN** setup prompts in that terminal and the installation is created in the distribution, outside the Windows checkout
+- **THEN** it forwards basic setup, which resolves machine paths and installs in the distribution outside the Windows checkout
+
+#### Scenario: Advanced setup on Windows
+- **WHEN** the user runs `<name>.ps1 --container-advanced-setup` in an interactive terminal
+- **THEN** it forwards advanced setup and identifies configurable machine paths as paths inside the distribution
 
 #### Scenario: Setup with other arguments
-- **WHEN** `--container-setup` is combined with `--container-shell`
-- **THEN** the entry exits with status 1 and usage guidance, and WSL runs nothing
+- **WHEN** either setup option is combined with the other setup option or a session argument without a help request
+- **THEN** the entry exits with status 1 and usage guidance without running WSL
 
 #### Scenario: Setup from the installed copy
-- **WHEN** the user runs `<name> --container-setup` through the `PATH` after an install
+- **WHEN** the user runs either setup option through the installed command
 - **THEN** setup copies its inputs from `%LOCALAPPDATA%\Programs\<name>`
 
 ### Requirement: Windows entry help
-`--container-help` SHALL take precedence over every other argument. The entry SHALL print the Windows variables `<P>_WSL_DISTRO`, `<P>_WSL_USER` and `<P>_WSL_INSTALLATION`, the supported modes and the install and uninstall options, then the checkout's wrapper help from the distribution. Help SHALL create no state and query no engine. When the distribution cannot run, it SHALL print the Windows part and the machine guidance and exit with status 0.
+`--container-help` SHALL take precedence over every other argument. The entry SHALL print the Windows variables `<P>_WSL_DISTRO`, `<P>_WSL_USER` and `<P>_WSL_INSTALLATION`, the supported modes, both setup options and the install and uninstall options, then the checkout's wrapper help from the distribution. Help SHALL create no state and query no engine. When the distribution cannot run, it SHALL print the Windows part and the machine guidance and exit with status 0.
 
 #### Scenario: Help with a machine
 - **WHEN** the user runs `<name>.ps1 --container-help`
@@ -96,7 +100,7 @@ The entry SHALL look for the installation at `.local/lib/<name>` under the selec
 
 #### Scenario: Help without a machine
 - **WHEN** the distribution is not registered
-- **THEN** the Windows part and the machine guidance are printed, and the status is 0
+- **THEN** the Windows part, both setup options and the machine guidance are printed, and the status is 0
 
 ### Requirement: Arguments reach Bash unchanged
 Each argument given to the entry SHALL reach Bash in the session as the same string, in the same order, including empty values, spaces, quotes, backslashes and non-ASCII text. No argument value SHALL appear on the `wsl.exe` command line. Arguments whose encoded form exceeds 32766 characters, the largest value one Windows environment variable carries through WSL on both PowerShell versions, SHALL fail with status 1 before WSL runs. An argument that is a PowerShell array SHALL be refused.
@@ -270,8 +274,8 @@ Sessions and setup that the entry starts SHALL run as the selected user in the P
 - **AND** the session's podman and the service use one rootless user namespace
 
 #### Scenario: Setup probe
-- **WHEN** the machine that Podman started serves its rootless API at `/run/user/<uid>/podman/podman.sock` and the user runs `<name>.ps1 --container-setup`
-- **THEN** setup finds that service and offers every network mode that the profile allows
+- **WHEN** the machine that Podman started serves its rootless API at `/run/user/<uid>/podman/podman.sock` and the user runs either setup option
+- **THEN** both workflows find that service, basic setup selects its profile default, and advanced setup offers every mode that the profile allows
 
 #### Scenario: Socket of another distribution
 - **WHEN** another WSL distribution serves a Podman socket under `/mnt/wslg/runtime-dir/podman/`

@@ -7,7 +7,7 @@ Allow users to run Antigravity CLI through a local wrapper with a predictable li
 ## Requirements
 
 ### Requirement: Transparent wrapper interface
-`antigravity-container.sh` SHALL handle `--container-build`, `--container-shell`, `--container-git-worktree`, `--container-toolchain`, `--container-setup`, `--container-qualify`, the internal `--container-qualify-probe` and `--container-help`, forwarding every other argument to `agy` while preserving order, spaces, and empty values. Wrapper help SHALL come from the shared core with Antigravity's agent part and SHALL describe the network contract.
+`antigravity-container.sh` SHALL handle `--container-build`, `--container-shell`, `--container-git-worktree`, `--container-toolchain`, `--container-setup`, `--container-advanced-setup`, `--container-qualify`, the internal `--container-qualify-probe` and `--container-help`, forwarding every other argument to `agy` while preserving order, spaces, and empty values. Wrapper help SHALL come from the shared core with Antigravity's agent part and SHALL describe the network contract.
 
 #### Scenario: Normal CLI arguments
 - **WHEN** the wrapper receives `--help`, a prompt containing spaces, or empty arguments
@@ -15,7 +15,11 @@ Allow users to run Antigravity CLI through a local wrapper with a predictable li
 
 #### Scenario: Wrapper help without runtime
 - **WHEN** `--container-help` is requested, even without Podman installed
-- **THEN** the wrapper displays options and variables, exits successfully, and neither creates directories nor starts builds or containers
+- **THEN** the wrapper displays options and variables, including both setup commands, exits successfully, and neither creates directories nor starts builds or containers
+
+#### Scenario: Setup options are not forwarded
+- **WHEN** the wrapper receives `--container-setup` or `--container-advanced-setup`
+- **THEN** it runs the corresponding setup workflow and never passes the option to `agy`
 
 #### Scenario: Shell mode
 - **WHEN** `--container-shell` is requested with further arguments

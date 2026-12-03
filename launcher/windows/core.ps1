@@ -278,6 +278,7 @@ function Write-WindowsHelp {
         ('Windows entry (' + $entryName + ', Podman machine):'),
         ('  Sessions run in the Podman machine''s WSL distribution, through the'),
         ('  installation that ' + $entryName + ' --container-setup creates there.'),
+        ('  Use ' + $entryName + ' --container-advanced-setup for all installation choices.'),
         ('  ' + $entryName + ' --container-install copies this checkout to'),
         ('  %LOCALAPPDATA%\Programs\' + $name + ', adds that folder to your user PATH and runs'),
         ('  setup; then ' + $name + ' works from any project directory.'),
@@ -375,9 +376,14 @@ if ($PipelineInput -and -not $redirectedInput) {
 }
 if ($null -ne $selectionError) { Exit-Entry $selectionError }
 
-$setup = $strings.Contains('--container-setup')
+$setupOption = if ($strings.Contains('--container-setup')) {
+    '--container-setup'
+} elseif ($strings.Contains('--container-advanced-setup')) {
+    '--container-advanced-setup'
+}
+$setup = $null -ne $setupOption
 if ($setup -and $strings.Count -ne 1) {
-    Exit-Entry ('--container-setup must be used alone: .\' + $entryName + ' --container-setup')
+    Exit-Entry ($setupOption + ' must be used alone: .\' + $entryName + ' ' + $setupOption)
 }
 if ($strings.Contains('--container-install') -and $strings.Count -ne 1) {
     Exit-Entry ('--container-install must be used alone: .\' + $entryName + ' --container-install')
@@ -420,10 +426,14 @@ function Assert-MachineReady {
 # leaves its status in $script:SessionCode. WRAPPER_WINDOWS_SETUP=1 tells setup
 # that this entry prints the next step, so it leaves out Linux shell guidance.
 # The folder's namespace helper runs it where the machine's service runs.
-function Invoke-Setup([string]$Directory) {
-    Invoke-WslSession @{ WSLENV = 'WRAPPER_WINDOWS_SETUP/u'; WRAPPER_WINDOWS_SETUP = '1' } @('-d', $distro,
-        '-u', $user, '--cd', $Directory, '--exec', '/bin/bash', 'launcher/windows/enter.sh', $name, '/bin/bash',
-        $wrapperFile, '--container-setup')
+function Invoke-Setup([string]$Directory, [string]$Option = '--container-setup') {
+    $setupEnv = @{ WSLENV = 'WRAPPER_WINDOWS_SETUP/u'; WRAPPER_WINDOWS_SETUP = '1' }
+    if ($installation) {
+        $setupEnv.WSLENV += ':WRAPPER_WINDOWS_INSTALLATION/u'
+        $setupEnv.WRAPPER_WINDOWS_INSTALLATION = $installation
+    }
+    Invoke-WslSession $setupEnv @('-d', $distro, '-u', $user, '--cd', $Directory, '--exec',
+        '/bin/bash', 'launcher/windows/enter.sh', $name, '/bin/bash', $wrapperFile, $Option)
     if (($script:SessionCode -eq -1 -or $script:SessionCode -eq 255) -and -not (Test-User)) { Exit-MissingUser }
 }
 
@@ -464,7 +474,7 @@ if ($setup) {
     Assert-DrivePath $EntryDirectory
     Assert-Checkout $checkout
     Assert-MachineReady
-    Invoke-Setup $EntryDirectory
+    Invoke-Setup $EntryDirectory $setupOption
     $code = $script:SessionCode
     if ($code -eq 0 -and $null -ne $installState) {
         [Console]::Out.WriteLine($name + ': start sessions with ' + $name + ' from a project directory')
