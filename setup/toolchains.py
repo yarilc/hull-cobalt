@@ -27,15 +27,14 @@ import urllib.request
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import PROFILE, WINDOWS_ENTRY, SetupError, absolute, overlap, private  # noqa: E402
+from common import (CONTAINER_FILE_TYPE, CONTAINER_LEVEL, PROFILE, WINDOWS_ENTRY, SetupError, absolute,  # noqa: E402
+                    container_accessible, label_for_containers, overlap, private)
 import agent_profile  # noqa: E402  (on the path through common)
 import engine  # noqa: E402
 from mirror_policy import names as mirror_profile_names  # noqa: E402
 from policy import PolicyError  # noqa: E402
 
 INSTALLATION = Path(__file__).resolve().parents[1]
-# Reviewed recipes installed with the release; `add <name>` reads them.
-CATALOG = INSTALLATION / 'setup/toolchain-catalog'
 LIBRARY_NAME = 'sandbox-toolchains'
 MOUNT = '/toolchains'
 # The index schema stays 1: wrappers on older reference tags read the shared
@@ -139,7 +138,7 @@ def library_path(env):
     return Path(absolute(data)) / LIBRARY_NAME
 
 
-def prepare_library(path, avoid):
+def prepare_library(path, avoid, *, create=True):
     path = Path(path)
     if any(c in str(path) for c in '\t\r\n\0:'):
         raise SetupError(f'Toolchain library path must not contain tabs, colons or control characters: {path}')
@@ -148,9 +147,59 @@ def prepare_library(path, avoid):
             raise SetupError(f'Toolchain library {path} overlaps {other}; it must stay outside the workspace, '
                              'state directories and installation.')
     try:
-        return private(path, create=True)
+        return private(path, create=create)
     except SetupError as error:
         raise SetupError(f'Toolchain library {path}: {error}') from None
+
+
+def selinux_enabled():
+    """Whether the Podman engine confines containers with SELinux."""
+    result = run(['info', '--format', '{{.Host.Security.SELinuxEnabled}}'], timeout=10)
+    value = result.stdout.strip()
+    if result.returncode != 0 or value not in ('true', 'false') or result.stdout != value + '\n':
+        raise SetupError('The Podman engine reported an unverifiable SELinux state.')
+    return value == 'true'
+
+
+def selinux_refusal(library, env):
+    command = f'chcon -R -t {CONTAINER_FILE_TYPE} -l {CONTAINER_LEVEL} -- {shlex.quote(str(library))}'
+    if env.get(WINDOWS_ENTRY):
+        setup_step = f'run {PROFILE.name}.ps1 --container-setup from Windows'
+        label_step = 'label it with'
+    elif env.get('WRAPPER_MACOS_INSTALLATION'):
+        setup_step = f'run {PROFILE.wrapper} --container-setup from its checkout on the Mac'
+        label_step = 'label it inside the machine (podman machine ssh) with'
+    else:
+        setup_step = 'run --container-setup'
+        label_step = 'label it with'
+    return (f'toolchain library has no container label on this SELinux host: {library}; '
+            f'{setup_step}, or {label_step}: {command}')
+
+
+def ensure_selinux_library(library, avoid, env, *, create=False):
+    """Validate and, when create=True, prepare and SELinux-label a new library.
+
+    Existing unlabeled libraries are refused before any fetch or container call
+    without relabeling (support-selinux-toolchains-and-ca, design D1).
+    """
+    resolved = prepare_library(library, avoid=avoid, create=False)
+    exists = os.path.lexists(resolved)
+    if not exists and not create:
+        return resolved
+    selinux = selinux_enabled()
+    if exists:
+        if selinux and not container_accessible(resolved):
+            raise SetupError(selinux_refusal(resolved, env))
+        return resolved
+    created = prepare_library(library, avoid=avoid, create=True)
+    if selinux and not container_accessible(created):
+        try:
+            label_for_containers(created)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.rmdir(created)
+            raise
+    return created
 
 
 def state_directories(env):
@@ -412,29 +461,6 @@ def load_recipe(path, translate=None):
     return validate_recipe(value)
 
 
-def catalog(directory=None):
-    """The release's reviewed recipes by name: pinned images and HTTPS archives only."""
-    directory = Path(directory or CATALOG)
-    found = {}
-    if not directory.is_dir():
-        return found
-    for path in sorted(directory.glob('*.json')):
-        recipe = load_recipe(path)
-        if recipe['name'] != path.stem:
-            raise SetupError('Catalog recipe ' + path.name + ' names the toolchain ' + recipe['name'])
-        if any('archive' in source for source in recipe['sources']):
-            raise SetupError('Catalog recipe ' + path.name + ' names a local archive; use an HTTPS URL')
-        if any('local' in image for image in recipe.get('images', ())):
-            raise SetupError('Catalog recipe ' + path.name + ' names a local image; use a digest-pinned reference')
-        found[recipe['name']] = recipe
-    return found
-
-
-def catalog_name(argument):
-    """A catalog name has no slash and no .json suffix; anything else is a recipe file."""
-    return '/' not in argument and not argument.endswith('.json')
-
-
 def saved_worktree_scope():
     """Whether setup saved the parent-directory scope for this release; a checkout saves nothing."""
     try:
@@ -456,7 +482,7 @@ def check_recipe_location(path, env):
         if recipe == mount or mount in recipe.parents:
             raise SetupError('Toolchain recipe ' + str(recipe) + ' is inside ' + str(mount) + ', which a session '
                              'started from here can write; keep operator recipes outside project and state '
-                             'directories, or add a catalog recipe by name.')
+                             'directories.')
 
 
 # Windows paths that reach the toolchain command unchanged through the Windows
@@ -516,14 +542,8 @@ def resolve_recipe(argument, env):
     translate = windows_path if env.get(WINDOWS_ENTRY) else None
     if translate and (WINDOWS_DRIVE.match(argument) or argument.startswith(('\\\\', '//'))):
         argument = translate(argument)
-    if not catalog_name(argument):
-        check_recipe_location(argument, env)
-        return load_recipe(argument, translate)
-    recipes = catalog()
-    if argument not in recipes:
-        raise SetupError('No catalog recipe named ' + argument + '; available: ' + (', '.join(recipes) or 'none') +
-                         '. Give a path ending in .json for a recipe file.')
-    return recipes[argument]
+    check_recipe_location(argument, env)
+    return load_recipe(argument, translate)
 
 
 # Installed toolchains
@@ -1150,10 +1170,10 @@ def publish(library, name, staging):
 
 
 def add(library, argument, env):
-    """Install a catalog recipe by name, or an operator recipe file."""
+    """Install or replace an operator toolchain recipe file."""
     recipe = resolve_recipe(argument, env)
     name = recipe['name']
-    library = prepare_library(library, avoid=(INSTALLATION, *state_directories(env)))
+    library = ensure_selinux_library(library, avoid=(INSTALLATION, *state_directories(env)), env=env, create=True)
     with locked(library):
         toolchains = installed(library)
         others = {key: item for key, item in toolchains.items() if key != name}
@@ -1217,7 +1237,9 @@ def add(library, argument, env):
 
 
 def remove(library, name, env=None):
-    library = prepare_library(library, avoid=(INSTALLATION, *state_directories(env or os.environ)))
+    library = prepare_library(library, avoid=(INSTALLATION, *state_directories(env or os.environ)), create=False)
+    if not library.is_dir():
+        raise SetupError('toolchain is not installed: ' + name)
     with locked(library):
         toolchains = installed(library)
         if name not in toolchains:
@@ -1237,7 +1259,11 @@ def remove(library, name, env=None):
 
 
 def verify(library, name, env):
-    library = prepare_library(library, avoid=(INSTALLATION, *state_directories(env)))
+    library = ensure_selinux_library(library, avoid=(INSTALLATION, *state_directories(env)), env=env, create=False)
+    if not library.is_dir():
+        if name:
+            raise SetupError('toolchain is not installed: ' + name)
+        return
     with locked(library):
         toolchains = installed(library)
         if name and name not in toolchains:
@@ -1369,9 +1395,9 @@ def size(path):
 
 
 def listing(library, env):
-    """Installed toolchains, then the catalog recipes that are not installed."""
-    library = prepare_library(library, avoid=(INSTALLATION, *state_directories(env)))
-    toolchains = installed(library)
+    """Installed toolchains."""
+    library = prepare_library(library, avoid=(INSTALLATION, *state_directories(env)), create=False)
+    toolchains = installed(library) if library.is_dir() else {}
     lines = ['Toolchain library: ' + str(library)]
     if not toolchains:
         lines.append('No toolchains are installed.')
@@ -1379,31 +1405,34 @@ def listing(library, env):
         lines.append(f"{name}\t{value['version']}\tdefault={'yes' if value['default'] else 'no'}\t"
                      f"{size(library / name) // (1 << 20)} MiB\trequires={','.join(value['requires']) or '-'}\t"
                      f"verified={value['verified']['base']} {value['verified']['date']}")
-    available = {name: recipe for name, recipe in catalog().items() if name not in toolchains}
-    if available:
-        lines.append('Available in the catalog (add <name>):')
-    for name, recipe in available.items():
-        lines.append(f"{name}\t{recipe['version']}\tdefault={'yes' if recipe['default'] else 'no'}\t"
-                     f"requires={','.join(recipe['requires']) or '-'}\tavailable")
     return lines
 
 
 def main(argv):
     env = os.environ
     if not argv:
-        raise SetupError('usage: --container-toolchain add <recipe.json|name> | list | remove <name> | verify [<name>]')
+        raise SetupError('usage: --container-toolchain add <recipe.json> | list | remove <name> | verify [<name>]')
     operation, args = argv[0], argv[1:]
     if operation == 'launch-env':
-        library, avoid = None, []
+        library, avoid, selinux = None, [], False
         while args:
+            if args[0] == '--selinux':
+                selinux, args = True, args[1:]
+                continue
             if len(args) < 2 or args[0] not in ('--library', '--avoid'):
-                raise SetupError('launch-env takes --library PATH and --avoid PATH options')
+                raise SetupError('launch-env takes --library PATH, --avoid PATH and --selinux options')
             if args[0] == '--library':
                 library = Path(args[1])
             else:
                 avoid.append(Path(args[1]))
             args = args[2:]
-        library = prepare_library(library or library_path(env), avoid=(INSTALLATION, *avoid))
+        library = library or library_path(env)
+        created = not os.path.lexists(library)
+        library = prepare_library(library, avoid=(INSTALLATION, *avoid))
+        # On an SELinux engine a library this launch creates gets the shared
+        # container label while still empty; the launcher checks an existing one.
+        if selinux and created and not container_accessible(library):
+            label_for_containers(library)
         if not (library / 'index.json').exists():
             with locked(library):
                 if not (library / 'index.json').exists():
@@ -1433,7 +1462,7 @@ def main(argv):
     elif operation == 'list' and not args:
         print('\n'.join(listing(library, env)))
     else:
-        raise SetupError('usage: --container-toolchain add <recipe.json|name> | list | remove <name> | verify [<name>]')
+        raise SetupError('usage: --container-toolchain add <recipe.json> | list | remove <name> | verify [<name>]')
     return 0
 
 

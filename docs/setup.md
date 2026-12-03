@@ -1,7 +1,7 @@
 # Interactive sandbox setup
 
 The durable contract is [container-setup](../openspec/specs/container-setup/spec.md).
-It is copied unchanged from `sandbox-container` at tag `sandbox-ref-38`
+It is copied unchanged from `sandbox-container` at tag `sandbox-ref-54`
 (`setup/`); Antigravity values come from `agent/profile.json`. The archived change
 `openspec/changes/archive/<date>-add-container-setup/` retains the design, tasks
 and delta specifications.
@@ -10,10 +10,10 @@ Rerun `--container-setup` after upgrading and approve image refresh to prepare
 the matching runtime, proxy, guard and session engine and renew qualification.
 The Windows entry runs the same setup inside the Podman machine. The operator
 manages file and image toolchains on the host with `--container-toolchain`.
-Setup installs the reviewed catalog and re-verifies installed toolchains
+Setup re-verifies installed toolchains
 whose recorded base differs from the prepared runtime image. A failed
 recheck is reported and leaves that toolchain's default environment disabled.
-See [Toolchains](../README.md#toolchains).
+See [Toolchains](toolchains.md).
 
 Setup is the mandatory first step for new users. Run
 `bash ./antigravity-container.sh --container-setup` from a reviewed checkout,
@@ -163,7 +163,8 @@ this guarantee; use offline mode if the stronger boundary is required until a
 compatible candidate passes. Existing maintenance consent and rollback remain
 in force.
 
-Restricted modes admit native Linux and WSL2 x86_64 with usable Landlock ABI >= 3,
+Restricted modes admit native Linux and WSL2 x86_64 and Linux aarch64 guests on
+Apple Silicon Podman Machine with usable Landlock ABI >= 3,
 rootless same-host Unix Netavark/Podman >= 4.9 and standard OCI seccomp, followed
 by mandatory local qualification. There are no exact kernel pins or server upper
 bounds. Enabled SELinux/AppArmor is permitted without guaranteeing compatibility;
@@ -172,6 +173,12 @@ Podman, UID/GID mappings/helpers, runtime directories and unsupported engines.
 Fix those host prerequisites separately. Setup never installs host packages,
 uses sudo, edits subordinate-ID mappings, enables lingering, changes WSL init,
 disables security policy or silently selects unrestricted networking.
+
+On SELinux engines, setup lists any wrapper-owned state directories and
+toolchain library that need a container label. After consent it applies
+`container_file_t:s0` and reports the changes. It labels its own disposable
+smoke workspace, and operator workspaces keep their existing labels. For macOS
+installation and validation, see the [Apple Silicon guide](macos.md).
 
 Every agent container, in every mode, and every mirror or provider proxy drops all
 capabilities and enables no-new-privileges. Setup smoke verifies zero capability
@@ -225,7 +232,7 @@ verifies reuse after a real 305-second pause without authentication. Rollback
 uses the retained last-working release and its normal qualification checks;
 the previous receiver still has the five-minute inactivity defect.
 
-`sandbox-ref-38` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
+`sandbox-ref-54` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
 Refresh the images and guard together using the new checkout's setup and let
 setup renew qualification before activation.
 
@@ -270,7 +277,7 @@ profile lists it in `install.files`, and qualification binds it.
 
 Every mode needs a runtime image and restricted modes also need the static
 guard and its digest manifest. Mirror and provider both need the immutable
-proxy image, protected mirror catalog and private egress runtime directory.
+proxy image, protected mirror modules and private egress runtime directory.
 Provider also needs the selected policy. Setup reuses inspected
 artifacts when suitable and prepares missing ones from the existing recipes.
 Compiler tools are installed only in the pinned toolchain image. Compilation
@@ -287,26 +294,21 @@ The selected engine image and its seccomp profile are bound into restricted
 qualification when the session uses the engine. Register library images with
 `--container-toolchain add`. New sessions receive the private engine when
 their enabled library contains images. See
-[Container tests](../README.md#container-tests) for the workspace and
+[Container tests](toolchains.md#container-tests--session-container-engine) for the workspace and
 image-store boundaries and systemd prerequisites.
 
 ### Dependency mirror profiles
 
 The host command `--container-mirror` accepts `list`,
-`add <catalog-name|profile.json>`, `remove <name>` and `verify [<name>]`.
+`add <profile.json>`, `remove <name>` and `verify [<name>]`.
 Verification probes the configured repositories with their trusted HTTPS
 and address policies and reports each upstream's result. The private library
 is shared across wrappers at `${XDG_DATA_HOME:-$HOME/.local/share}/sandbox-mirrors`
-on native Linux storage, including inside a Podman machine. The protected
-release supplies the catalog.
-
-The catalog holds the RPM profiles `rocky9` and `al2023` and four opt-in
-public language profiles, each with `default: false`: `maven-central`, `pypi`,
-`npm` and `crates-io`. Add one by name with `--container-mirror add <name>` and
-check it with `--container-mirror verify <name>`. The matching catalog
-toolchains `maven3.9`, `python3.13`, `node24` and `rust` name these profiles in
-`registries`, and the `go` toolchain names `go`. `--container-toolchain add`
-prints each recipe's profile names and notes after installation.
+on native Linux storage, including inside a Podman machine. Register a reviewed
+profile file from the relevant [standalone toolchain repository](toolchains.md#standalone-toolchain-repositories)
+or supply a profile matching your repositories and trust policy. Verify it with
+`--container-mirror verify <name>`. `--container-toolchain add` prints each
+recipe's requested profile names and notes after installation.
 
 A custom profile uses JSON with `schema: 1`, `name`, `revision`, a Boolean
 `default` and an `upstreams` array. Each upstream declares an `id`, an
@@ -332,9 +334,9 @@ default toolchains can append installed profiles through `registries` in a
 schema 2 recipe, including image-only recipes. The launcher deduplicates names,
 warns about uninstalled names requested by `.sandbox-mirrors.json`, silently
 omits uninstalled names declared only by toolchain `registries` and displays
-the active revisions. Changes apply to subsequent sessions. A catalog
-toolchain installed before an update keeps its earlier `registries` and notes
-until `--container-toolchain add <name>` installs it again.
+the active revisions. Changes apply to subsequent sessions. Reinstall an
+updated recipe with `--container-toolchain add <recipe.json>` to refresh its
+`registries` and notes.
 
 The mirror serves bodyless reads at `http://127.0.0.1:18081/mirror/` and
 uses verified HTTPS for the upstream hop. Approved repositories can observe
@@ -343,10 +345,8 @@ the permitted request paths and timing.
 - **DNF** uses an approved mirror URL as `baseurl`, for example
   `http://127.0.0.1:18081/mirror/rocky9/baseos/`. Keep `gpgcheck=1` and the
   target's trusted signing key. Use `repo_gpgcheck=1` for a repository that
-  publishes signed metadata. The `al2023` catalog is specific to
-  Amazon Linux `2023.12.20261120` on x86_64. Its split RPM layout requires
-  appending the upstream `/al2023/core/guids/<guid>/x86_64/` base path to
-  the local `/mirror/al2023/core/` route. A nested container or build step
+  publishes signed metadata. Use the paths and signing keys documented by the
+  reviewed distribution profile. A nested container or build step
   uses `--network=host` to reach the session's listener and can use already
   registered images with `--pull=never`.
 - **Maven** (`maven-central`) uses the generated Maven 3.9 settings via
@@ -360,8 +360,8 @@ the permitted request paths and timing.
   `cargo --config /opt/sandbox-egress/client/cargo.toml fetch` with the
   approved sparse index and crate download prefix.
 - **Go** uses the configured `GOPROXY`, approved module prefixes and active
-  checksum verification (`GOSUMDB=sum.golang.org`). Go has no catalog profile,
-  because the approved `module_prefixes` are an operator trust decision.
+  checksum verification (`GOSUMDB=sum.golang.org`). Choose approved
+  `module_prefixes` for the operator's trust policy.
   Public `https://proxy.golang.org/` does not serve
   `/sumdb/sum.golang.org/supported`, so declare `sumdb` with
   `https://sum.golang.org/`. The mirror then answers that path locally with
@@ -571,7 +571,7 @@ PowerShell too:
 - the `gemini` method asks to set `$env:GEMINI_API_KEY = '...'` in PowerShell
   before `antigravity-container.ps1`. The entry forwards that variable by name.
   The key alone does not select the provider; see
-  [Windows with Podman machine](../README.md#windows-with-podman-machine) for
+  [Antigravity authentication](../README.md#authentication-and-persistent-state) for
   `modelProvider`.
 
 The interactive sign-in that setup offers runs `agy` in the machine. Choose
@@ -603,8 +603,8 @@ Setup then works as on Linux:
   Windows trusts at every machine start and runs `update-ca-trust`. Run it
   before setup, then answer yes to host CA trust and keep the proposed bundle;
   otherwise pulls, builds and sessions fail certificate verification. The
-  README section
-  [Trusting a host CA on Windows](../README.md#trusting-a-host-ca-on-windows)
+  guide section
+  [Trusting a host CA on Windows](windows.md#trusting-a-host-ca-on-windows)
   gives the commands;
 - the engine uses the `cgroupfs` manager: the memory and CPU budgets are not
   enforced, and the process budget uses the process rlimit, as the launch
@@ -619,13 +619,13 @@ absolute path. When the machine is recreated, the installation is gone, and a
 launch asks to rerun setup.
 
 On Windows, the operator's toolchain library stays in the machine. Use
-`--container-toolchain add` from PowerShell with a catalog name or a
-drive-letter recipe path. A local archive path in the recipe can also use a
+`--container-toolchain add` from PowerShell with a drive-letter recipe path.
+A local archive path in the recipe can also use a
 Windows drive letter. Setup leaves managed state and credentials unchanged
 when it migrates the obsolete delegation setting. See
-[Toolchains on Windows](../README.md#toolchains-on-windows).
+[Toolchains and mirrors on Windows](windows.md#toolchains--mirrors-on-windows).
 Manage mirror profiles from the same entry with `--container-mirror`.
-See [Dependency mirror on Windows](../README.md#dependency-mirror-on-windows).
+See the [mirror guide](mirrors.md).
 
 ## Readiness and authentication
 

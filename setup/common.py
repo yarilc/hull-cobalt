@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import stat
 from collections import deque
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'network'))
@@ -30,16 +31,12 @@ WINDOWS_ENTRY = 'WRAPPER_WINDOWS_ENTRY'
 DRIVE_MOUNT = re.compile(r'/mnt/[A-Za-z](?:/|$)')
 
 
-# Reviewed toolchain recipes that every release installs (`--container-toolchain add <name>`).
-TOOLCHAIN_CATALOG = tuple('setup/toolchain-catalog/' + name + '.json'
-                          for name in ('go', 'java21', 'maven3.9', 'node24', 'python3.13', 'rust'))
-MIRROR_CATALOG = tuple('setup/mirror-catalog/' + name + '.json'
-                       for name in ('rocky9', 'al2023', 'maven-central', 'pypi', 'npm', 'crates-io'))
 MANIFEST = (
     PROFILE.wrapper, 'launcher/core.sh', 'launcher/windows/bootstrap.sh', 'launcher/windows/enter.sh',
+    'launcher/macos/entry.py', 'launcher/macos/guest.py',
     'agent/launcher.sh', 'Containerfile', '.containerignore', agent_profile.PROFILE, agent_profile.POLICY,
     'setup/common.py', 'setup/setup.py', 'setup/launch.py', 'setup/smoke.py', 'setup/diagnostics.py',
-    'setup/toolchains.py', 'setup/mirrors.py', 'setup/engine.py', *TOOLCHAIN_CATALOG, *MIRROR_CATALOG,
+    'setup/toolchains.py', 'setup/mirrors.py', 'setup/engine.py',
     'network/Containerfile', 'network/.containerignore',
     'launcher/engine/Containerfile', 'launcher/engine/.containerignore', 'launcher/engine/cgroup.sh',
     'launcher/engine/containers.conf', 'launcher/engine/entrypoint.sh', 'launcher/engine/resolv.conf',
@@ -137,6 +134,67 @@ def private(path, *, create=False):
             raise SetupError(f'Private caller-owned directory required: {path} ({reason}); '
                              'existing permissions were not changed.')
     return path.resolve()
+
+
+# SELinux engines (design D2 and D3 of support-enforcing-selinux-sessions): the
+# shared container label, the one Podman's z option applies, lets every session,
+# the toolchain verifier and the session engine use the same host directory.
+CONTAINER_FILE_TYPE = 'container_file_t'
+CONTAINER_LEVEL = 's0'
+
+
+def _unescape_mount(value):
+    return re.sub(r'\\([0-7]{3})', lambda match: chr(int(match.group(1), 8)), value)
+
+
+def fixed_context(path, mountinfo='/proc/self/mountinfo'):
+    """Whether the filesystem holding path is mounted with a fixed context= option.
+
+    A fixed context cannot be changed; if the policy denies it, the engine
+    reports the denial (a Podman machine's host share, for example).
+    """
+    target = os.path.realpath(path)
+    best, options = '', ''
+    try:
+        lines = Path(mountinfo).read_text().splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        fields = line.split(' ')
+        if '-' not in fields[6:]:
+            continue
+        separator = fields.index('-', 6)
+        point = _unescape_mount(fields[4])
+        if (target == point or target.startswith(point.rstrip('/') + '/')) and len(point) >= len(best):
+            best = point
+            options = ','.join((fields[5], *fields[separator + 3:separator + 4]))
+    return ',context=' in ',' + options
+
+
+def container_accessible(path):
+    """Whether confined containers can use a host directory on an SELinux engine."""
+    try:
+        context = os.getxattr(path, 'security.selinux').rstrip(b'\0').decode('ascii', 'replace')
+    except OSError:
+        context = ''
+    fields = context.split(':', 3)
+    if len(fields) == 4 and fields[2] == CONTAINER_FILE_TYPE and fields[3] == CONTAINER_LEVEL:
+        return True
+    return fixed_context(path)
+
+
+def label_for_containers(path, *, recursive=False):
+    """Give a host directory the shared container label; a failure stops with chcon's error."""
+    command = ['chcon', *(['-R'] if recursive else []), '-t', CONTAINER_FILE_TYPE, '-l', CONTAINER_LEVEL,
+               '--', str(path)]
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, text=True)
+    except OSError as error:
+        raise SetupError(f'Cannot give {path} the container label: {error.strerror}') from None
+    if result.returncode:
+        reason = result.stderr.strip()[-400:] or f'chcon exited with status {result.returncode}'
+        raise SetupError(f'Cannot give {path} the container label: {reason}')
 
 
 def installation_directory(path, *, create=False):

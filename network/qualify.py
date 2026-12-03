@@ -8,6 +8,7 @@ import re
 import select
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,8 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 ACTIVE_GATE = None
+# Connected Unix positive-control endpoints served by the confined fixture.
+UNIX_CONTROLS = ('external.sock', 'seq.sock', 'dgram.sock')
 sys.path.insert(0, str(ROOT / 'network'))
 from policy import PolicyError, canonical, load, trusted_path
 import agent_budgets
@@ -103,20 +106,22 @@ class Gate:
         # The engine's cgroup delegation state, recorded with its checks.
         self.engine_cgroup = None
 
-    def run(self, command, *, env=None, timeout=30, input=None, cwd=None):
+    def run(self, command, *, env=None, timeout=30, input=None, cwd=None, merge_stderr=False):
         remaining = min(timeout, self.deadline - time.monotonic())
         if remaining <= 0:
             raise GateError('qualification deadline expired')
         process = subprocess.Popen([str(value) for value in command], env=env or self.env, cwd=cwd,
             stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
+            text=True, start_new_session=True)
         self.process = process
         try:
             output, error = process.communicate(input=input, timeout=remaining)
             if process.returncode:
                 # These are fixed credential-free probes, never ordinary app
                 # commands. Retain bounded diagnostics without terminal escapes.
-                detail = ''.join(char for char in error[-1600:] if char.isprintable() or char in '\n\t')
+                detail = ''.join(char for char in (output if merge_stderr else error)[-1600:]
+                                 if char.isprintable() or char in '\n\t')
                 raise GateError('required operation failed: ' + Path(str(command[0])).name + ': ' + detail.replace('\n', ' | '))
             if len(output) > 1024 * 1024:
                 raise GateError('oversized qualification output')
@@ -128,6 +133,30 @@ class Gate:
 
     def engine(self, *args, **kwargs):
         return self.run(['podman', *args], **kwargs)
+
+    def wait_for_ready(self, container, ready, stage, role):
+        deadline = min(time.monotonic() + 10, self.deadline)
+        logs = ''
+        reason = 'readiness timed out'
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                logs = self.engine('logs', '--tail', '10', container, timeout=remaining, merge_stderr=True)
+                if ready in logs.splitlines():
+                    return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if self.engine('inspect', '--format', '{{.State.Running}}', container, timeout=remaining) != 'true':
+                    reason = role + ' is not running'
+                    break
+            except subprocess.TimeoutExpired:
+                break
+            time.sleep(.05)
+        detail = ''.join(char if char.isprintable() else ' ' for char in logs[-1600:]).strip()
+        raise GateError(f'{stage} unavailable ({reason})' + (': ' + detail if detail else ''))
+
+    def wait_for_peer(self, peer):
+        self.wait_for_ready(peer, 'qualification-peer-ready', 'positive-control fixture', 'peer')
 
     def cleanup(self):
         # All resources carry the unique gate identity, including wrapper roles.
@@ -165,55 +194,54 @@ class Gate:
                 '--label', PROFILE.label('qualification') + '=' + self.token]
 
     @contextmanager
-    def endpoints(self, project):
-        sockets, workers, seen = [], [], set()
+    def endpoints(self, phase, project, image):
+        # SELinux denies confined containers the gate's own host sockets. A confined
+        # fixture at the shared s0 level, which every container level dominates,
+        # serves the connected endpoints. It sees only this phase's project and is
+        # the only consumer that relabels it.
+        script = phase / 'unix-peer.py'
+        script.write_bytes((ROOT / 'network/qualification_peer.py').read_bytes())
+        script.chmod(0o600)
+        sockets, workers, listener = [], [], None
         finished = threading.Event()
         directory = os.open(project, os.O_RDONLY | os.O_DIRECTORY)
 
-        def serve(name, server, kind):
-            while not finished.is_set():
-                try:
-                    if kind == socket.SOCK_DGRAM:
-                        value = server.recv(64)
-                    else:
-                        peer, _ = server.accept()
-                        with peer:
-                            peer.settimeout(1); value = peer.recv(64)
-                    if value == b'qualification-positive':
-                        seen.add(name)
-                except socket.timeout:
-                    pass
-                except OSError:
-                    if not finished.is_set():
-                        raise
-
-        def create(name, kind):
-            server = socket.socket(socket.AF_UNIX, kind)
-            sockets.append(server)
-            server.bind(f'/proc/self/fd/{directory}/{name}')
-            server.settimeout(.1)
-            if kind != socket.SOCK_DGRAM:
-                server.listen(8)
-            worker = threading.Thread(target=serve, args=(name, server, kind), daemon=True)
-            workers.append(worker); worker.start()
+        def positive():
+            # Evidence comes only from the fixture's own output: exact fixed lines.
+            prefix = 'qualification-unix-positive '
+            logs = self.engine('logs', '--tail', '20', listener, merge_stderr=True)
+            return {line[len(prefix):] for line in logs.splitlines()
+                    if line.startswith(prefix) and line[len(prefix):] in UNIX_CONTROLS}
 
         def late():
+            # The guarded probe checks this path; only the gate connects to it, from the
+            # host, after the probe.
             deadline = time.monotonic() + 60
             while not finished.is_set() and time.monotonic() < deadline:
                 if (project / 'guard-ready').exists():
-                    create('late.sock', socket.SOCK_STREAM)
+                    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    sockets.append(server)
+                    server.bind(f'/proc/self/fd/{directory}/late.sock')
+                    server.listen(8)
                     return
                 finished.wait(.02)
 
         try:
-            for name, kind in (('external.sock', socket.SOCK_STREAM), ('seq.sock', socket.SOCK_SEQPACKET),
-                               ('dgram.sock', socket.SOCK_DGRAM)):
-                create(name, kind)
-            (project / 'alias.sock').symlink_to('external.sock')
-            os.link(project / 'external.sock', project / 'hardlink.sock')
+            listener = self.engine('create', *self.common(image), '--security-opt', 'label=level:s0',
+                '--volume', f'{project}:/workspace:rw,z', '--volume', f'{script}:/peer.py:ro,Z',
+                '--entrypoint', 'python3', image, '-I', '/peer.py', 'unix')
+            self.engine('start', listener)
+            self.wait_for_ready(listener, 'qualification-unix-ready', 'Unix positive-control fixture', 'Unix fixture')
+            for name in UNIX_CONTROLS:
+                info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid():
+                    raise GateError('Unix positive-control fixture left an unexpected ' + name)
+            os.symlink('external.sock', 'alias.sock', dir_fd=directory)
+            os.link('external.sock', 'hardlink.sock', src_dir_fd=directory, dst_dir_fd=directory,
+                    follow_symlinks=False)
             worker = threading.Thread(target=late, daemon=True)
             workers.append(worker); worker.start()
-            yield seen
+            yield positive
         finally:
             finished.set()
             for worker in workers:
@@ -221,6 +249,11 @@ class Gate:
             for server in sockets:
                 server.close()
             os.close(directory)
+            if listener:
+                try:
+                    self.engine('rm', '--force', '--time', '0', '--ignore', listener, timeout=4)
+                except (GateError, subprocess.SubprocessError):
+                    pass  # The gate's owned cleanup removes it with its own budget.
 
     def case(self, work, identity, network, addresses, *, isolated, tls=False):
         phase = work / ('tls' if tls else 'isolated' if isolated else 'shared')
@@ -236,6 +269,11 @@ class Gate:
             config['mirror'] = True
         input_path = phase / 'input.json'
         input_path.write_bytes(canonical(config)); input_path.chmod(0o600)
+        control_input = phase / 'control-input.json'
+        control_input.write_bytes(canonical(config)); control_input.chmod(0o600)
+        control_script = phase / 'control.py'
+        control_script.write_bytes((ROOT / 'network/qualification_probe.py').read_bytes())
+        control_script.chmod(0o600)
         name = PROFILE.env
         # The probe container must receive exactly the budgets being qualified.
         kept = ('PATH', 'CONTAINER_HOST', *(name(suffix) for suffix in agent_budgets.SUFFIXES))
@@ -264,19 +302,20 @@ class Gate:
                 policy_path = phase / 'policy.json'; policy_path.write_bytes(canonical(policy)); policy_path.chmod(0o600)
                 env.update({name('NETWORK_PROFILE'): 'qualification-fixture',
                             name('NETWORK_POLICY'): str(policy_path)})
+        # The Unix fixture relabels this gate-created tree; the control and the
+        # guarded probe use it as relabeled, in every mode.
         control = ['podman', 'run', '--rm', *self.common(identity['runtime'], network),
             '--volume', f'{project}:/workspace:rw',
-            '--volume', f'{input_path}:/opt/sandbox-egress/qualification.json:ro',
-            '--volume', f'{ROOT / "network/qualification_probe.py"}:/probe.py:ro',
+            '--volume', f'{control_input}:/opt/sandbox-egress/qualification.json:ro,Z',
+            '--volume', f'{control_script}:/probe.py:ro,Z',
             '--entrypoint', 'python3', identity['runtime'], '-I', '/probe.py', 'control']
-        with self.endpoints(project) as seen:
+        with self.endpoints(phase, project, identity['runtime']) as positive:
             self.run(control)
-            if not {'external.sock', 'seq.sock', 'dgram.sock'} <= seen:
-                # Server threads can record the received bytes after CLI exit.
-                deadline = time.monotonic() + 2
-                while not {'external.sock', 'seq.sock', 'dgram.sock'} <= seen and time.monotonic() < deadline:
-                    time.sleep(.01)
-            if not {'external.sock', 'seq.sock', 'dgram.sock'} <= seen:
+            # The fixture can report a datagram after the control client exits.
+            deadline = time.monotonic() + 2
+            while not set(UNIX_CONTROLS) <= (seen := positive()) and time.monotonic() < deadline:
+                time.sleep(.05)
+            if not set(UNIX_CONTROLS) <= seen:
                 raise GateError('Unix positive controls failed')
             command = ['bash', str(ROOT / PROFILE.wrapper), '--container-qualify-probe']
             if not tls:
@@ -415,8 +454,18 @@ class Gate:
 
     def qualify(self, identity):
         trusted_path(ROOT.parent, [], directory=True)
-        with tempfile.TemporaryDirectory(prefix='.' + PROFILE.name + '-qualification-', dir=ROOT.parent) as temporary:
+        prefix = f'.{PROFILE.name}-qualification-{self.token}-'
+        with tempfile.TemporaryDirectory(prefix=prefix, dir=ROOT.parent) as temporary:
             work = Path(temporary)
+            # Every fixture, input, probe state and probe session below is mounted
+            # into confined containers. On an SELinux engine the gate's own scratch
+            # gets the shared label while still empty, and everything inherits it
+            # (design D2 of support-selinux-egress-sessions).
+            if identity['platform']['selinux']:
+                self.run(['chcon', '-t', 'container_file_t', '-l', 's0', '--', work], timeout=10)
+            peer_script = work / 'peer.py'
+            peer_script.write_bytes((ROOT / 'network/qualification_peer.py').read_bytes())
+            peer_script.chmod(0o600)
             network = PROFILE.name + '-qualification-' + self.token
             # Without a kernel IPv6 stack the fixtures are IPv4-only; IPv6 denial is
             # then evidenced by kernel rejection in the control and guarded probe.
@@ -424,14 +473,10 @@ class Gate:
             self.engine('network', 'create', '--internal', *(['--ipv6'] if ipv6 else []), '--label',
                         PROFILE.label('qualification') + '=' + self.token, network)
             peer = self.engine('create', *self.common(identity['runtime'], network),
-                '--volume', f'{ROOT / "network/qualification_peer.py"}:/peer.py:ro',
+                '--volume', f'{peer_script}:/peer.py:ro,Z',
                 '--entrypoint', 'python3', identity['runtime'], '-I', '/peer.py', 'dual' if ipv6 else 'ipv4')
             self.engine('start', peer)
-            deadline = time.monotonic() + 10
-            while 'qualification-peer-ready' not in self.engine('logs', peer):
-                if time.monotonic() >= deadline:
-                    raise GateError('positive-control fixture unavailable')
-                time.sleep(.05)
+            self.wait_for_peer(peer)
             networks = json.loads(self.engine('inspect', '--format', '{{json .NetworkSettings.Networks}}', peer))
             value = networks[network]
             addresses = [value.get('IPAddress'), value.get('GlobalIPv6Address')]

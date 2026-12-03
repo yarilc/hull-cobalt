@@ -22,6 +22,7 @@ SUFFIXES = (
     'IMAGE', 'STATE_DIR', 'PODMAN', 'TRUST_HOST_CA', 'CA_BUNDLE',
     'MAINTENANCE', 'QUALIFICATION_INPUT', 'MEMORY_LIMIT', 'CPU_LIMIT', 'PIDS_LIMIT', 'RUN_TIMEOUT',
     'TOOLCHAINS', 'TOOLCHAINS_DIR', 'ENV_VARS', 'READONLY_STATE', 'ENGINE_IMAGE',
+    'MACOS_MACHINE', 'MACOS_INSTALL_DIR',
 )
 LABELS = ('session', 'egress', 'qualification')
 # The one diagnostic for provider mode with a profile that declares no method.

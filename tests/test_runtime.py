@@ -100,11 +100,11 @@ def terminal_run(command, answers, timeout=40):
 @unittest.skipUnless(ENABLED, 'set ANTIGRAVITY_RUNTIME_TESTS=1 to use the local Podman service')
 class RuntimeTests(unittest.TestCase):
     def setUp(self):
-        base = ROOT / '.test-state'
+        base = Path(os.environ.get('ANTIGRAVITY_TEST_STATE_ROOT', str(ROOT / '.test-state')))
         base.mkdir(exist_ok=True)
         self.base = Path(tempfile.mkdtemp(prefix='runtime-', dir=base))
         self.addCleanup(shutil.rmtree, self.base)
-        self.project = self.base / 'project with spaces'
+        self.project = self.base / (self.base.name + ' project with spaces')
         self.project.mkdir()
         self.state = self.base / 'home'
         if os.environ.get('ANTIGRAVITY_TEST_STATE_ROOT'):
@@ -121,8 +121,9 @@ class RuntimeTests(unittest.TestCase):
         home_root = Path(os.environ.get('ANTIGRAVITY_TEST_STATE_ROOT', str(base)))
         self.home = Path(tempfile.mkdtemp(prefix='home-', dir=home_root)).resolve()
         self.addCleanup(shutil.rmtree, self.home)
+        # The engine must see the staged CA bundle at this same native path.
         self.env.update(ANTIGRAVITY_CONTAINER_IMAGE=IMAGE, ANTIGRAVITY_CONTAINER_STATE_DIR=str(self.state),
-                        ANTIGRAVITY_CONTAINER_NETWORK='unrestricted', HOME=str(self.home))
+                        ANTIGRAVITY_CONTAINER_NETWORK='unrestricted', HOME=str(self.home), TMPDIR=str(self.home))
         self.env.pop('XDG_DATA_HOME', None)
 
     def shell(self, script, *options, **env):
