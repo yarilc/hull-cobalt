@@ -312,19 +312,21 @@ def invoke(transport, payload, token, guest, tty):
 
 
 def main(entry, args, env):
-    if args and args[0] in ('--help', '--container-help'):
+    if '--container-help' in args or args[:1] == ['--help']:
         print(f'{PROFILE.name} on macOS uses a running rootless Apple Silicon Podman Machine.')
         print(f'Set {PROFILE.env("MACOS_MACHINE")} to select a machine. The default is podman-machine-default.')
         print(f'Run {PROFILE.wrapper} --container-setup from its checkout in an interactive terminal.')
+        print(f'Use {PROFILE.wrapper} --container-advanced-setup for all installation choices.')
         return 0
     if sys.platform != 'darwin' or os.uname().machine != 'arm64':
         fail('Run the macOS launcher natively on Apple Silicon.')
-    setup = args == ['--container-setup']
-    if '--container-setup' in args and not setup:
-        fail('--container-setup must be its own invocation.')
+    setup_option = next((arg for arg in args if arg in ('--container-setup', '--container-advanced-setup')), None)
+    setup = setup_option is not None
+    if setup and len(args) != 1:
+        fail(setup_option + ' must be its own invocation.')
     tty = sys.stdin.isatty() and sys.stdout.isatty()
     if setup and not tty:
-        fail('--container-setup requires an interactive terminal.')
+        fail(setup_option + ' requires an interactive terminal.')
     machine_name = env.get(PROFILE.env('MACOS_MACHINE')) or 'podman-machine-default'
     machine = read_machine(machine_name, env)
     directory = Path.cwd().resolve()

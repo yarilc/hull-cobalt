@@ -67,7 +67,9 @@ configuration and shared directories are mounted read/write. Sessions default
 to @DEFAULT_MODE@ mode.
 
 Container options:
-  --container-setup      interactively prepare a complete user installation
+  --container-setup      prepare a user installation with a short questionnaire
+  --container-advanced-setup
+                         configure networking, paths and other installation options
   --container-qualify    verify a prepared restricted installation with fixed local controls
   --container-build      build or refresh the container image; without other
                          arguments it builds and exits
@@ -243,11 +245,19 @@ core_arguments() {
     for arg in "$@"; do
         [[ "$arg" != --container-help ]] || { usage; exit 0; }
     done
+    for arg in "$@"; do
+        if [[ "$arg" == --container-setup || "$arg" == --container-advanced-setup ]]; then
+            [[ $# == 1 ]] || die "$arg must be used alone"
+            [[ -t 0 && -t 1 ]] || die "$arg requires an interactive terminal"
+            command -v python3 >/dev/null || die 'host Python 3 is required for interactive setup'
+            # shellcheck disable=SC2154 # wrapper_dir is set by the entry script.
+            exec python3 -I "$wrapper_dir/setup/setup.py" "$arg"
+        fi
+    done
     # Toolchain management runs on the host and never starts a session.
     if [[ "${1:-}" == --container-toolchain ]]; then
         [[ "${2:-}" != launch-env ]] || die 'usage: --container-toolchain add <recipe.json> | list | remove <name> | verify [<name>]'
         command -v python3 >/dev/null || die 'host Python 3 is required for the toolchain library'
-        # shellcheck disable=SC2154 # wrapper_dir is set by the entry script.
         exec python3 -I "$wrapper_dir/setup/toolchains.py" "${@:2}"
     fi
     if [[ "${1:-}" == --container-mirror ]]; then
@@ -260,14 +270,6 @@ core_arguments() {
             [[ $# == 1 ]] || die '--container-qualify must be used alone'
             command -v python3 >/dev/null || die 'host Python 3 is required for qualification'
             exec python3 -I "$wrapper_dir/network/qualify.py" qualify
-        fi
-    done
-    for arg in "$@"; do
-        if [[ "$arg" == --container-setup ]]; then
-            [[ $# == 1 ]] || die '--container-setup must be used alone'
-            [[ -t 0 && -t 1 ]] || die '--container-setup requires an interactive terminal'
-            command -v python3 >/dev/null || die 'host Python 3 is required for interactive setup'
-            exec python3 -I "$wrapper_dir/setup/setup.py"
         fi
     done
 

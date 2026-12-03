@@ -139,6 +139,41 @@ class MacOSLauncherTests(unittest.TestCase):
                 self.assertFalse(os.path.lexists(command))
                 self.assertNotIn('macOS command', out)
 
+    def test_advanced_setup_uses_the_same_mac_installation_and_forwards_the_mode(self):
+        home, installation, command = self.mac_home()
+        option = '--container-advanced-setup'
+        with self.assertRaisesRegex(entry.SetupError, 'must be its own invocation'):
+            self.mac_main(home, args=(option, '--container-setup'))
+        status, payloads, out, err = self.mac_main(home, args=(option,), status=1)
+        self.assertEqual(status, 1, err)
+        self.assertEqual(payloads[0]['args'], [option])
+        self.assertFalse(installation.exists())
+        self.assertFalse(command.exists())
+        status, payloads, out, err = self.mac_main(home, args=(option,))
+        self.assertEqual(status, 0, err)
+        self.assertEqual(payloads[0]['args'], [option])
+        self.assertEqual(set(payloads[0]['files']), set(entry.MANIFEST))
+        self.assertTrue(command.exists())
+
+    def test_guest_requires_staged_inputs_for_either_standalone_setup_option(self):
+        basic = '--container-setup'
+        advanced = '--container-advanced-setup'
+        files = {'agent/profile.json': 'e30='}
+        for args, staged in (([advanced], {}), ([basic, advanced], files), (['--version'], files)):
+            with self.subTest(args=args), self.assertRaisesRegex(guest.GuestError, 'Invalid guest setup'):
+                guest.read_payload(json.dumps(fixture_request(self.base, args=args, files=staged)).encode())
+        for option in (basic, advanced):
+            with self.subTest(option=option):
+                value = fixture_request(self.base, args=[option], files=dict.fromkeys(entry.MANIFEST, ''))
+                (self.base / 'request').write_text(json.dumps(value))
+                with patch.object(guest, 'shared_project', return_value=self.base), \
+                        patch.object(guest, 'verify_share_marker'), patch.object(guest.os, 'chdir'), \
+                        patch.object(guest, 'selected_root', return_value=self.base), \
+                        patch.object(guest.os, 'execve', side_effect=SystemExit) as execute:
+                    with self.assertRaises(SystemExit):
+                        guest.consume(self.base)
+                self.assertEqual(execute.call_args.args[1][-1], option)
+
     def test_unrelated_command_stops_setup_before_the_guest(self):
         home, installation, command = self.mac_home()
         command.parent.mkdir(parents=True)
@@ -210,7 +245,7 @@ class MacOSLauncherTests(unittest.TestCase):
 
     def test_help_requires_no_podman_or_machine(self):
         with patch.object(entry, 'read_machine', side_effect=AssertionError), patch('sys.stdout', new=io.StringIO()) as out:
-            self.assertEqual(entry.main(ROOT / PROFILE.wrapper, ['--container-help'], {}), 0)
+            self.assertEqual(entry.main(ROOT / PROFILE.wrapper, ['--container-advanced-setup', '--container-help'], {}), 0)
             self.assertIn('rootless Apple Silicon Podman Machine', out.getvalue())
 
     def test_machine_selection_and_unverified_metadata(self):

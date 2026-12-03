@@ -96,22 +96,55 @@ def residual_notice():
 NETWORK_MODES = ('offline', 'mirror', *(('provider',) if PROFILE.auth else ()), 'unrestricted')
 
 
-def choose_network(default):
-    """Ask for the network mode; provider mode requires an explicit acknowledgement each time."""
+def read_acknowledgements(root):
+    path = root / 'network-acknowledgements.json'
+    if path.is_symlink():
+        raise SetupError('Network acknowledgement record must not be a symlink.')
+    if not path.exists():
+        return set()
+    value = read_preferences(path)
+    if (not isinstance(value, list) or not all(mode in ('provider', 'mirror') for mode in value)
+            or len(set(value)) != len(value)):
+        raise SetupError('Invalid network acknowledgement record.')
+    return set(value)
+
+
+def acknowledge_network(mode, root):
+    if mode not in ('provider', 'mirror') or mode in read_acknowledgements(root):
+        return True
+    if mode == 'provider':
+        residual_notice()
+        question = 'Acknowledge that allowed provider hosts can receive data sent with foreign credentials?'
+    else:
+        print('Approved dependency upstreams can see the request paths and timing in this mode.')
+        question = 'Acknowledge that approved mirror upstreams can see request paths and timing?'
+    if not yes(question):
+        return False
+
+    # Record only under protected installation storage outside the current workspace.
+    # The complete plan, including state and worktree scope, is checked before apply.
+    if overlap(root, Path.cwd()):
+        raise SetupError('Managed installation overlaps the workspace; relocate it or choose another workspace.')
+    with installation_lock(root):
+        accepted = read_acknowledgements(root) | {mode}
+        with tempfile.NamedTemporaryFile(mode='w', dir=root, prefix='.network-acknowledgements-',
+                                         delete=False) as record:
+            staged = Path(record.name)
+            try:
+                json.dump(sorted(accepted), record)
+                record.close()
+                staged.replace(root / 'network-acknowledgements.json')
+            finally:
+                staged.unlink(missing_ok=True)
+    return True
+
+
+def choose_network(default, root):
     while True:
         mode = ask('Network mode', default, NETWORK_MODES)
-        if mode == 'mirror':
-            print('Approved dependency upstreams can see the request paths and timing in this mode.')
-            if yes('Acknowledge that approved mirror upstreams can see request paths and timing?'):
-                return mode
-            print('Mirror mode not acknowledged; choose the network mode again.')
-            continue
-        if mode != 'provider':
+        if acknowledge_network(mode, root):
             return mode
-        residual_notice()
-        if yes('Acknowledge that allowed provider hosts can receive data sent with foreign credentials?'):
-            return mode
-        print('Provider mode not acknowledged; choose the network mode again.')
+        print(mode.capitalize() + ' mode not acknowledged; choose the network mode again.')
 
 
 def user_manager(env):
@@ -125,25 +158,27 @@ def user_manager(env):
         return False
 
 
-def launch_service(previous):
-    """Read-only: a same-host Unix service answers, or a user manager could start one."""
-    env = os.environ.copy()
-    env.pop('CONTAINER_CONNECTION', None)
-    urls = []
-    for endpoint in (os.environ.get('CONTAINER_HOST', ''), previous['endpoint'], 'default'):
+def verified_endpoint(previous):
+    """Return the first verified same-host Unix endpoint, without starting a service."""
+    checked = set()
+    for endpoint in (os.environ.get('CONTAINER_HOST'), previous['endpoint'], 'default'):
+        if not endpoint:
+            continue
         try:
-            url = endpoint_url(endpoint) if endpoint else ''
+            url = endpoint_url(endpoint)
+            if not url or url in checked:
+                continue
+            checked.add(url)
+            verify_socket(url, host_env({'endpoint': endpoint}))
+            return endpoint
         except SetupError:
             continue
-        if url and url not in urls:
-            urls.append(url)
-    for url in urls:
-        try:
-            verify_socket(url, env)
-            return True
-        except SetupError:
-            pass
-    return user_manager(env)
+    return ''
+
+
+def launch_service(previous):
+    """Read-only: a same-host Unix service answers, or a user manager could start one."""
+    return bool(verified_endpoint(previous)) or user_manager(os.environ.copy())
 
 
 def confirm_unrestricted(saved):
@@ -161,7 +196,13 @@ def confirm_unrestricted(saved):
                          'then rerun setup (see docs/setup.md).')
 
 
-def questionnaire():
+def machine_path_label(label):
+    if windows_entry() or os.environ.get('WRAPPER_MACOS_INSTALLATION'):
+        return label + ' (inside the Linux Podman Machine)'
+    return label
+
+
+def questionnaire(*, advanced=True):
     print(NAME + ' sandbox setup — no host packages will be installed. Ctrl+C cancels.')
     print('Podman must already be installed. Setup uses host Python 3 and GNU coreutils.')
     ambient = sorted(k for k in os.environ if k.startswith(PROFILE.env_prefix + '_') or k in
@@ -173,8 +214,14 @@ def questionnaire():
     source_preferences = SOURCE / 'setup.json'
     previous = load(source_preferences, migrate=True) if source_preferences.exists() else defaults()
     macos_root = os.environ.get('WRAPPER_MACOS_INSTALLATION')
-    root = Path(absolute(macos_root) if macos_root else
-                path_question('Protected native installation directory', previous['installation']))
+    windows_root = os.environ.get('WRAPPER_WINDOWS_INSTALLATION') if windows_entry() else ''
+    installation = absolute(windows_root) if windows_root else previous['installation']
+    if macos_root:
+        root = Path(absolute(macos_root))
+    elif advanced:
+        root = Path(path_question(machine_path_label('Protected native installation directory'), installation))
+    else:
+        root = Path(installation)
     old = current_release(root)
     previous = load(old / 'setup.json', migrate=True) if old else defaults(root)
     if old and saved_delegation(read_preferences(old / 'setup.json')):
@@ -182,6 +229,8 @@ def questionnaire():
               'container engine when the toolchain library holds images (--container-toolchain add).')
     value = previous.copy()
     value['installation'] = str(root)
+    if not advanced:
+        return basic_questionnaire(value, root), old
     # Restricted modes need a same-host service; without one that answers or
     # can be started, only unrestricted networking can be prepared.
     service = launch_service(previous)
@@ -196,7 +245,7 @@ def questionnaire():
         print('offline: no external network; mirror: read-only approved dependencies; unrestricted: ordinary network access. '
               'The profile declares no authentication method, so provider mode is unavailable.')
     if service:
-        value['network'] = choose_network(value['network'])
+        value['network'] = choose_network(value['network'], root)
     default_auth = next(iter(PROFILE.auth), 'none')
     value['auth'] = 'none'
     if value['network'] in ('provider', 'unrestricted') and PROFILE.auth:
@@ -208,11 +257,11 @@ def questionnaire():
     state = ask('State mode', 'isolated' if value['state_dir'] else 'shared', ('shared', 'isolated'))
     value['state_dir'] = value['config_dir'] = ''
     if state == 'isolated':
-        value['state_dir'] = path_question('Private isolated state directory', previous['state_dir'] or str(Path.home() / '.local/share' / PROFILE.name / 'home'))
+        value['state_dir'] = path_question(machine_path_label('Private isolated state directory'), previous['state_dir'] or str(Path.home() / '.local/share' / PROFILE.name / 'home'))
         if os.environ.get(PROFILE.config_dir_env) and not yes('A nonempty ' + PROFILE.config_dir_env + ' conflicts with isolation. Continue with isolated setup choices (unset it before normal launch)?'):
             raise SetupError('Choose shared state or unset ' + PROFILE.config_dir_env + ' and rerun setup.')
     else:
-        selected = path_question('Shared ' + NAME + ' configuration directory', previous['config_dir'] or str(Path.home() / PROFILE.config_home))
+        selected = path_question(machine_path_label('Shared ' + NAME + ' configuration directory'), previous['config_dir'] or str(Path.home() / PROFILE.config_home))
         value['config_dir'] = selected
     if value['network'] == 'offline':
         value['auth'] = 'none'
@@ -223,23 +272,8 @@ def questionnaire():
         value['yolo'] = False
     print('Worktree mode mounts the entire current directory parent read/write, including sibling projects.')
     value['worktree'] = yes('Use parent-directory worktree scope by default?', value['worktree'])
-    print('Agent containers always run with memory, CPU and process budgets; they do not limit workspace or state storage.')
-    print('Managed launches use these values unless the corresponding variable is exported; restricted changes require requalification.')
-    for name, label in BUDGET_QUESTIONS:
-        suffix = BUDGETS[name]
-        while True:
-            try:
-                value[name] = agent_budgets.canonical(suffix, ask(label, value[name]))
-                break
-            except agent_budgets.BudgetError:
-                print('Invalid value: use ' + agent_budgets.FORMATS[suffix] + '.')
-    print('Host CA trust mounts only one read-only CA bundle and changes TLS trust.')
-    value['trust_ca'] = yes('Trust a host CA bundle?', value['trust_ca'])
-    value['ca_bundle'] = ''
-    if value['trust_ca']:
-        default_ca = next((str(p) for p in map(Path, ('/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt')) if p.is_file()), '')
-        value['ca_bundle'] = path_question('CA bundle file', previous['ca_bundle'] or default_ca)
-    value['command'] = path_question('Managed launch command path', value['command'])
+    resource_and_ca_questions(value, advanced=True)
+    value['command'] = path_question(machine_path_label('Managed launch command path'), value['command'])
     needs_service = value['network'] != 'unrestricted'
     default_endpoint = value['endpoint'] if old else os.environ.get('CONTAINER_HOST') or ('default' if needs_service else 'local')
     # A saved local engine cannot serve a restricted mode, for example after an
@@ -251,7 +285,7 @@ def questionnaire():
     else:
         print('The launch engine must be on this Linux host. Use default for the user socket, local for a local engine, or unix:///absolute/socket.')
     while service:
-        value['endpoint'] = ask('Podman launch endpoint', default_endpoint)
+        value['endpoint'] = ask(machine_path_label('Podman launch endpoint'), default_endpoint)
         try:
             endpoint_url(value['endpoint'])
             if needs_service and value['endpoint'] == 'local':
@@ -260,8 +294,51 @@ def questionnaire():
         except SetupError as error:
             print(error)
     if value['network'] in ('mirror', 'provider'):
-        value['runtime_dir'] = path_question('Private native egress runtime directory', value['runtime_dir'])
+        value['runtime_dir'] = path_question(machine_path_label('Private native egress runtime directory'), value['runtime_dir'])
     return value, old
+
+
+def basic_questionnaire(value, root):
+    value['network'] = 'provider' if PROFILE.auth else 'mirror'
+    value['auth'] = (value['auth'] if value['auth'] in PROFILE.auth
+                     else next(iter(PROFILE.auth), 'none'))
+    value['endpoint'] = verified_endpoint(value)
+    if not value['endpoint']:
+        unavailable_basic_service()
+    if not value['state_dir'] and not value['config_dir']:
+        value['config_dir'] = str(Path.home() / PROFILE.config_home)
+    if value['state_dir'] and os.environ.get(PROFILE.config_dir_env):
+        raise SetupError('Unset ' + PROFILE.config_dir_env + ' before using the saved isolated state, '
+                         'or choose shared state in --container-advanced-setup.')
+    if not acknowledge_network(value['network'], root):
+        raise SetupError('Setup cancelled before installation/image preparation: network mode not acknowledged.')
+    value['yolo'] = bool(PROFILE.approval_bypass_env)
+    resource_and_ca_questions(value, advanced=False)
+    return value
+
+
+def resource_and_ca_questions(value, *, advanced):
+    print('Agent containers always run with memory, CPU and process budgets; they do not limit workspace or state storage.')
+    print('Managed launches use these values unless the corresponding variable is exported; restricted changes require requalification.')
+    for name, label in BUDGET_QUESTIONS if advanced else BUDGET_QUESTIONS[:-1]:
+        suffix = BUDGETS[name]
+        default = value[name] if advanced else agent_budgets.DEFAULTS[suffix]
+        while True:
+            try:
+                value[name] = agent_budgets.canonical(suffix, ask(label, default))
+                break
+            except agent_budgets.BudgetError:
+                print('Invalid value: use ' + agent_budgets.FORMATS[suffix] + '.')
+    print('Host CA trust mounts only one read-only CA bundle and changes TLS trust.')
+    value['trust_ca'] = yes('Trust a host CA bundle?', advanced and value['trust_ca'])
+    previous_bundle = value['ca_bundle']
+    value['ca_bundle'] = ''
+    if value['trust_ca']:
+        default_ca = '/etc/ssl/certs/ca-certificates.crt'
+        if advanced:
+            default_ca = previous_bundle or next(
+                (path for path in (default_ca, '/etc/pki/tls/certs/ca-bundle.crt') if Path(path).is_file()), '')
+        value['ca_bundle'] = path_question(machine_path_label('CA bundle file'), default_ca)
 
 
 class Captured(str):
@@ -434,13 +511,24 @@ def manual_service(url):
     print('Leave that foreground service running; rerun setup in another terminal with the same runtime directory.')
 
 
-def prepare_service(value, changes):
+def unavailable_basic_service():
+    if windows_entry() or os.environ.get('WRAPPER_MACOS_INSTALLATION'):
+        print('Verify the selected Podman Machine is running and its rootless service is ready inside the machine.')
+    else:
+        print('Start a same-host rootless Podman service or set CONTAINER_HOST to its unix:// endpoint.')
+    raise SetupError('No verified same-host Podman launch service is available for basic setup. '
+                     'See docs/setup.md or use --container-advanced-setup for service and network options.')
+
+
+def prepare_service(value, changes, *, advanced=True):
     env = host_env(value)
     url = endpoint_url(value['endpoint'])
     if url:
         try:
             verify_socket(url, env)
         except SetupError:
+            if not advanced:
+                unavailable_basic_service()
             default_url = endpoint_url('default')
             manager = url == default_url and user_manager(env)
             if manager and yes('Enable and start persistent systemd user podman.socket (no application delegation is implied)?'):
@@ -492,7 +580,7 @@ def planned_paths(value):
     if value['network'] in ('mirror', 'provider'):
         private(value['runtime_dir'])
     if value['trust_ca'] and (not Path(value['ca_bundle']).is_file() or not os.access(value['ca_bundle'], os.R_OK)):
-        raise SetupError('The selected CA bundle must be a readable regular file.')
+        raise SetupError('The selected CA bundle must be a readable regular file: ' + value['ca_bundle'])
     for name in MANIFEST:
         path = SOURCE / name
         if path.is_symlink() or not path.is_file():
@@ -922,7 +1010,7 @@ def powershell_word(text):
     return "'" + text.replace("'", "''") + "'"
 
 
-def authenticate(value, release):
+def authenticate(value, release, *, offer_login=True):
     # Offline sessions reach no provider, and a profile without methods has none.
     status = 'not applicable' if value['network'] == 'offline' or value['auth'] == 'none' else 'pending'
     if status == 'not applicable':
@@ -931,7 +1019,7 @@ def authenticate(value, release):
     # not with the managed command in the distribution.
     windows = windows_entry()
     entry = PROFILE.name + '.ps1'
-    command = entry if windows else shlex.quote(value['command'])
+    command = entry if windows else shlex.quote(macos_command() or value['command'])
     method = value['auth']
     item = PROFILE.auth[method]
     if 'login_args' in item:
@@ -942,7 +1030,7 @@ def authenticate(value, release):
         print('Existing shared account credentials may already be usable. Login is optional and runs inside the selected sandbox.')
         question = ('Run ' + NAME + ' ' + method + ' sign-in now? It opens ' + NAME + ' interactively; exit it when signed in.'
                     if interactive else 'Run ' + NAME + ' ' + method + ' login now?')
-        if yes(question):
+        if offer_login and yes(question):
             try:
                 # Inherit the terminal directly. Do not capture/log login output.
                 args = ['bash', release / PROFILE.wrapper]
@@ -1065,7 +1153,7 @@ def next_steps(command):
             print('Start sessions with the macOS entry from a shared project directory.')
         return
     print('Launch from a workspace: ' + shlex.quote(command))
-    print('Review/change setup: ' + shlex.quote(command) + ' --container-setup')
+    print('Review/change setup: ' + shlex.quote(command) + ' --container-advanced-setup')
     path_guidance(command)
 
 
@@ -1081,9 +1169,10 @@ def proxy_reusable(previous, old_release, source=None):
         for path in PROXY_INPUTS))
 
 
-def main():
+def main(*, advanced=True):
     if not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise SetupError('--container-setup requires an interactive terminal.')
+        option = '--container-advanced-setup' if advanced else '--container-setup'
+        raise SetupError(option + ' requires an interactive terminal.')
     changes = []
     owned_tags = []
     env = None
@@ -1091,12 +1180,12 @@ def main():
     activated = False
     try:
         check_prerequisites()
-        value, old_release = questionnaire()
+        value, old_release = questionnaire(advanced=advanced)
         previous = load(old_release / 'setup.json', migrate=True) if old_release else None
         root = planned_paths(value)
         owned_command(Path(value['command']), root)
-        env = prepare_service(value, changes)
-        images = {'runtime': image_identity(previous['image'] if previous else RUNTIME_IMAGE, env)}
+        env = prepare_service(value, changes, advanced=advanced)
+        images = {'runtime': image_identity(previous['image'] if previous else RUNTIME_IMAGE, env), 'engine': ''}
         if previous and previous['engine_image']:
             images['engine'] = image_identity(previous['engine_image'], env)
         if value['network'] != 'unrestricted':
@@ -1119,9 +1208,12 @@ def main():
             print('  protected profile: ' + PROFILE.policy_profile(value['auth']))
         if value['network'] in ('mirror', 'provider'):
             print('  private egress runtime: ' + value['runtime_dir'])
-        for name in ('runtime', 'toolchain', 'proxy'):
+        for name in ('runtime', 'engine', 'toolchain', 'proxy'):
             if name in images:
-                print(f'  {name} image: ' + ('reuse inspected ' + images[name] if images[name] else 'prepare/build missing image'))
+                action = 'prepare/build missing image'
+                if images[name]:
+                    action = ('inspected ' if advanced else 'refresh inspected ') + images[name]
+                print(f'  {name} image: ' + action)
         # Budgets follow the controllers the engine delegates; no extra question.
         delegated, manager, kernel = engine_delegation(env)
         enforced = agent_budgets.enforced(delegated)
@@ -1144,14 +1236,18 @@ def main():
             if process != 'cgroup':
                 print('  ' + process_notice('proxy', process, kernel, PROXY_PIDS_LIMIT, manager))
         path_guidance(value['command'])
-        refresh = yes('Refresh prepared images and recompile the guard instead of reusing valid artifacts?')
+        refresh = not advanced or yes('Refresh prepared images and recompile the guard instead of reusing valid artifacts?')
+        if refresh:
+            print('Refresh prepared images and, for restricted modes, recompile the guard.')
         print('Missing/selected images will be prepared; restricted mode includes a static guard and manifest.')
         print('Host pulls, package acquisition inside build images and build RUN steps are OUTSIDE runtime network filtering, including offline mode.')
         print('No host packages, credential imports, recursive permission repairs or shell-profile edits are performed.')
         if labels:
             print('Only the listed directories get container labels; workspaces are never relabeled.')
-        if not yes('Apply this installation and authorize the listed host image maintenance?'):
+        if advanced and not yes('Apply this installation and authorize the listed host image maintenance?'):
             raise SetupError('Setup cancelled before installation/image preparation.')
+        if not advanced:
+            print('Applying this installation and the listed host image maintenance.')
         with installation_lock(root):
             # Revalidate after consent/locking, before writing anything to managed paths.
             latest = current_release(root)
@@ -1192,7 +1288,7 @@ def main():
         # library must still record.
         reverify_toolchains(value, candidate)
         print('Sandbox: ready')
-        status = authenticate(value, candidate)
+        status = authenticate(value, candidate, offer_login=advanced)
         print('Authentication: ' + status)
         next_steps(value['command'])
         print('No authenticated model request was performed.')
@@ -1212,7 +1308,10 @@ if __name__ == '__main__':
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGHUP, interrupted)
     try:
-        main()
+        args = sys.argv[1:]
+        if args not in ([], ['--container-setup'], ['--container-advanced-setup']):
+            raise SetupError('Use --container-setup or --container-advanced-setup through the wrapper.')
+        main(advanced=args == ['--container-advanced-setup'])
     except (KeyboardInterrupt, EOFError):
         print('\nSetup interrupted. Any last activated installation is preserved.', file=sys.stderr)
         sys.exit(130)

@@ -1,14 +1,16 @@
 # Interactive sandbox setup
 
 The durable contract is [container-setup](../openspec/specs/container-setup/spec.md).
-It is copied unchanged from `sandbox-container` at tag `sandbox-ref-54`
+It is copied unchanged from `sandbox-container` at tag `sandbox-ref-55`
 (`setup/`); Antigravity values come from `agent/profile.json`. The archived change
 `openspec/changes/archive/<date>-add-container-setup/` retains the design, tasks
 and delta specifications.
 
-Rerun `--container-setup` after upgrading and approve image refresh to prepare
-the matching runtime, proxy, guard and session engine and renew qualification.
-The Windows entry runs the same setup inside the Podman machine. The operator
+Rerun `--container-setup` after upgrading: basic setup refreshes the matching
+runtime, proxy, guard and session engine and renews qualification without a
+separate question. `--container-advanced-setup` reviews every choice and asks
+before refreshing. The Windows entry runs both setup commands inside the Podman
+machine. The operator
 manages file and image toolchains on the host with `--container-toolchain`.
 Setup re-verifies installed toolchains
 whose recorded base differs from the prepared runtime image. A failed
@@ -19,22 +21,63 @@ Setup is the mandatory first step for new users. Run
 `bash ./antigravity-container.sh --container-setup` from a reviewed checkout,
 as the non-root Linux/WSL user who will use the sandbox. Podman and its rootless
 dependencies must already be installed. Host Python 3, Bash and GNU coreutils
-are also required. Setup needs terminal stdin/stdout; redirected answers and
-combinations with launch flags or `agy` arguments are rejected. Help is always
-available through `--container-help` without loading preferences or using Podman.
+are also required. `--container-advanced-setup` has the same requirements.
+Both setup commands need terminal stdin/stdout; redirected answers and
+combinations with the other setup command, launch flags or `agy` arguments are
+rejected. Help is always available through `--container-help` without loading
+preferences or using Podman.
 
 ## Choices and preparation
 
-The prompts cover network access, the authentication method when applicable,
-shared or fresh isolated state, permission bypass, worktree scope, host
-CA trust, installation/command paths and the Podman endpoint. The method
-`account` selects the protected `google-account` profile and `gemini` selects
-`gemini-api`, from the packaged policy. Setup never asks for a key, password or
-token. First-run setup defaults to provider mode with the `account` method,
-shared state, permission bypass off, current workspace only and
-CA trust off.
+Use `--container-setup` for routine installation. Press Enter to accept a
+default.
 
-The state question follows the reference. `shared` (the first-run default)
+| Question | Default |
+| --- | --- |
+| Agent memory limit | `4g` |
+| Agent CPU limit | `2` |
+| Agent process limit | `512` |
+| Trust a host CA bundle? | `no` |
+| CA bundle file, if trust is enabled | `/etc/ssl/certs/ca-certificates.crt` |
+
+The resource and CA defaults are the same on every run. On Windows and macOS,
+the CA file must be readable inside the Linux Podman Machine, and the prompt
+says so. Setup checks that the file is readable before it prepares images.
+
+Basic setup makes the other choices for you:
+
+- **Network:** `provider`, Antigravity's default. On first use in an
+  installation it asks for the provider acknowledgement described below.
+- **Authentication:** a saved `gemini` method is kept; otherwise `account`,
+  which selects the protected `google-account` profile. `gemini` selects
+  `gemini-api`. Setup never asks for a key, password or token.
+- **Permission bypass:** on. Basic setup saves `ANTIGRAVITY_YOLO=1`, which adds
+  `agy --dangerously-skip-permissions` to every managed `agy` launch. To keep
+  `agy`'s approvals, use `--container-advanced-setup` and answer no.
+- **State:** on a fresh installation, the shared host `~/.gemini`; on rerun,
+  the saved shared or isolated state.
+- **Other settings:** the current workspace only on a fresh installation, then
+  the saved worktree scope, installation, command and runtime paths and session
+  lifetime (`0` on a fresh installation).
+- **Service and maintenance:** a verified same-host Podman service (below).
+  Basic setup shows the plan and applies it, refreshing prepared images and
+  recompiling the guard, without refresh or apply questions.
+- **Sign-in:** not offered. See
+  [Readiness and authentication](#readiness-and-authentication).
+
+A basic rerun over an installation saved in offline, mirror or unrestricted
+mode switches it to `provider`. Use `--container-advanced-setup` to keep another
+mode.
+
+Run `--container-advanced-setup` to choose everything yourself. Its prompts
+cover network access, the authentication method when applicable, shared or
+fresh isolated state, permission bypass, worktree scope, host CA trust, session
+lifetime, installation/command paths, the Podman endpoint and maintenance. On
+Windows and macOS the path prompts say which paths are inside the Linux machine.
+First-run advanced setup defaults to provider mode with the `account` method,
+shared state, permission bypass off, current workspace only and CA trust off.
+
+The advanced state question follows the reference. `shared` (the first-run default)
 mounts the host `~/.gemini` (or the directory you select) below an ephemeral
 home: only `.gemini` persists, and `agy` files under `~/.config/antigravity`
 (plugin secrets, user scope) last only for the session. Other tools that use
@@ -43,11 +86,12 @@ also use Gemini CLI, choose `isolated`**; its default directory is
 `~/.local/share/antigravity-container/home`. Direct launches with
 `ANTIGRAVITY_CONTAINER_STATE_DIR` unset or empty use the shared `~/.gemini`.
 
-The permission-bypass question saves `ANTIGRAVITY_YOLO=0` or `1`; `1` adds
-`agy --dangerously-skip-permissions` to every managed `agy` launch.
-Accept defaults with Enter; invalid choices are requested again. Existing saved
-choices are offered for review on rerun, including a previously selected
-offline or mirror mode. The managed launcher applies the saved network choice. A direct
+The advanced permission-bypass question saves `ANTIGRAVITY_YOLO=0` or `1`; `1` adds
+`agy --dangerously-skip-permissions` to every managed `agy` launch. It proposes
+the saved choice, which is `1` after a basic setup.
+Accept defaults with Enter; invalid choices are requested again. Advanced
+setup offers existing saved choices for review on rerun, including a previously
+selected offline or mirror mode. The managed launcher applies the saved network choice. A direct
 invocation with `ANTIGRAVITY_CONTAINER_NETWORK` unset or empty selects `provider`;
 without a protected installation or the saved provider settings it stops with
 setup guidance before engine queries or state creation. Setup is never started
@@ -56,23 +100,30 @@ selects `provider`, never the saved mode; remove the override to use the saved
 choice. Offline mode cannot reach any model provider.
 
 Offline, mirror and provider networking need a same-host Unix
-Podman service. Before the network question, setup checks, without changing
-anything, whether a service answers at `CONTAINER_HOST`, at the saved endpoint
-or at the default endpoint. It also checks whether a usable systemd user manager
+Podman service. Basic setup checks, without changing anything, whether a
+service answers at `CONTAINER_HOST`, at the saved endpoint or at the default
+endpoint, and uses the first one that passes rootless verification. When none
+does, it stops with `No verified same-host Podman launch service is available
+for basic setup` and names `--container-advanced-setup`. It never enables a
+service, never falls back to unrestricted and leaves the installation
+unchanged.
+
+Before the network question, advanced setup makes the same check. It also
+checks whether a usable systemd user manager
 (`systemctl --user show-environment`) could start the user `podman.socket`.
 
 In a Podman machine distribution on WSL both checks succeed only inside the
 PID and mount namespaces of the machine's systemd, where the Windows entry runs
 setup ([Windows with Podman machine](#windows-with-podman-machine)). In a plain
 `wsl.exe` shell of that distribution neither succeeds. When neither check
-succeeds, setup offers only unrestricted networking:
+succeeds, advanced setup offers only unrestricted networking:
 
 - it explains why, and asks `Continue with unrestricted networking?`, which
   defaults to no;
 - it saves the local engine as the launch endpoint;
 - it skips the endpoint question.
 
-Setup explains why the saved restricted mode is unavailable and asks for
+Advanced setup explains why the saved restricted mode is unavailable and asks for
 the same confirmation before changing it. Declining ends setup
 without changes. To keep a restricted mode, make a service available first,
 then rerun setup:
@@ -81,16 +132,20 @@ then rerun setup:
 - or set `CONTAINER_HOST` to the `unix://` endpoint of an existing same-host
   service.
 
-After the worktree question, setup asks for the agent budgets and lifetime:
-`Agent memory limit` (default `4g`), `Agent CPU limit` (default `2`),
-`Agent process limit` (default `512`) and `Session lifetime in seconds, 0
+Both setup commands ask for the agent budgets: `Agent memory limit`,
+`Agent CPU limit` and `Agent process limit`. Basic setup proposes `4g`, `2` and
+`512` on every run and keeps the saved session lifetime without asking.
+Advanced setup asks after the worktree question, proposes the saved values
+(the same defaults on a first run) and also asks `Session lifetime in seconds, 0
 disables` (default `0`). Invalid answers are explained and asked again; `0`,
 `-1`, `max` and unitless memory are rejected, so a budget cannot be disabled.
-The setup plan lists the values. They are saved in schema 3 preferences and
+The setup plan lists all four values. They are saved in schema 3 preferences and
 supplied by the managed launcher as `ANTIGRAVITY_CONTAINER_MEMORY_LIMIT`,
 `ANTIGRAVITY_CONTAINER_CPU_LIMIT`, `ANTIGRAVITY_CONTAINER_PIDS_LIMIT` and
 `ANTIGRAVITY_CONTAINER_RUN_TIMEOUT` unless those are exported. Smoke and
-qualification use the saved values. To change a budget, rerun setup; an
+qualification use the saved values. To change a budget, rerun setup. Basic
+setup proposes `4g`, `2` and `512` again on every run, so enter a custom value
+again or use `--container-advanced-setup`, which proposes the saved values; an
 exported different value makes restricted launches stop until
 `--container-qualify` is run with the same environment. Preferences saved by an
 earlier release without budgets are read with the default budgets proposed.
@@ -98,7 +153,7 @@ Setup accepts schema 1 and 2 preferences and removes saved host Podman
 delegation and its socket override on rerun. A managed launch with active
 saved delegation asks for setup before any engine query.
 
-Setup smoke, qualification and optional login run in a private temporary
+Setup smoke, qualification and the optional advanced sign-in run in a private temporary
 workspace, never in the directory from which setup was started. Ordinary
 launches refuse sensitive workspace roots such as `/`, your home, system
 directories and WSL drive roots unless exact
@@ -142,17 +197,26 @@ provider hosts can receive data sent with foreign credentials? (yes/no)`.
 Destination binding cannot tell your credentials from attacker-supplied ones,
 so a prompt-injected agent can send workspace data to an allowed host with a
 foreign Gemini API key or Google account. Answering `no` returns to the
-network-mode question; no other mode is chosen for you. The acknowledgement is
-required on every setup run that selects provider mode and is kept in
-memory for the current run. Only offline mode removes
+network-mode question in advanced setup and stops basic setup before any
+preparation; no other mode is chosen for you. Only offline mode removes
 this channel; see
 [Residual exfiltration](network-contract.md#residual-exfiltration-to-allowed-services).
 
-When you select mirror mode, setup asks you to acknowledge that approved
-upstreams can observe the requested paths and timing. Declining returns to the
-network choice before preparation. Mirror mode needs a private egress runtime
-directory and skips provider policy and authentication questions. Provider
-mode can use active mirror profiles alongside CONNECT.
+When you select mirror mode in advanced setup, setup asks you to acknowledge
+that approved upstreams can observe the requested paths and timing. Declining
+returns to the network choice before preparation. Mirror mode needs a private
+egress runtime directory and skips provider policy and authentication
+questions. Provider mode can use active mirror profiles alongside CONNECT.
+
+Setup asks for each acknowledgement once per installation. After an explicit
+yes it records the mode in `<installation>/network-acknowledgements.json`, a
+private file in the protected installation root, outside the releases. Both
+setup commands read the record and skip the notice for a recorded mode, also
+after a failed refresh, a cancelled run or a rollback. Provider and mirror are
+recorded independently: accepting one does not cover the other. A saved
+provider or mirror preference without the record does not count as acceptance,
+so an installation from an earlier release asks once more. The record is setup
+state only; launches neither read it nor gain authority from it.
 
 The candidate image and protected release must both implement
 `tls-clienthello-sni-v2`; missing/old enforcement identity fails readiness before
@@ -175,7 +239,8 @@ uses sudo, edits subordinate-ID mappings, enables lingering, changes WSL init,
 disables security policy or silently selects unrestricted networking.
 
 On SELinux engines, setup lists any wrapper-owned state directories and
-toolchain library that need a container label. After consent it applies
+toolchain library that need a container label. When it applies the basic plan,
+or after advanced apply consent, it applies
 `container_file_t:s0` and reports the changes. It labels its own disposable
 smoke workspace, and operator workspaces keep their existing labels. For macOS
 installation and validation, see the [Apple Silicon guide](macos.md).
@@ -220,9 +285,10 @@ can invoke `--container-qualify` alone with their existing explicit environment
 configuration; this command never starts an ordinary `agy` session or grants
 maintenance. Help and unrestricted launches do not require a report.
 
-For the provider idle-channel fix, rerun setup from the updated reviewed checkout
-and explicitly approve maintenance and image refresh so both the runtime and
-proxy images contain the same updated multiplex receiver. Install the matching
+For the provider idle-channel fix, rerun `--container-setup` from the updated
+reviewed checkout, which refreshes the images, or approve maintenance and image
+refresh in `--container-advanced-setup`, so both the runtime and proxy images
+contain the same updated multiplex receiver. Install the matching
 protected release and let normal qualification regenerate reports for its changed
 code and immutable image identities; an old report must not be copied or reused.
 That earlier fix retained the guard ABI and mux wire version. Relaunch a
@@ -232,7 +298,7 @@ verifies reuse after a real 305-second pause without authentication. Rollback
 uses the retained last-working release and its normal qualification checks;
 the previous receiver still has the five-minute inactivity defect.
 
-`sandbox-ref-54` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
+`sandbox-ref-55` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
 Refresh the images and guard together using the new checkout's setup and let
 setup renew qualification before activation.
 
@@ -249,28 +315,33 @@ same-host rootless Unix service. `default` derives the socket from the current
 `XDG_RUNTIME_DIR` (or `/run/user/<uid>`) on every invocation; an explicit
 `unix:///absolute/socket` is retained literally. `local` is available for
 unrestricted launch. When a restricted mode is chosen and
-the saved endpoint is `local`, setup proposes `default` instead. TCP/SSH, named
+the saved endpoint is `local`, advanced setup proposes `default` instead. TCP/SSH, named
 contexts and implicitly
 remote engines remain unsupported. Bind/build paths must exist at their real
 absolute paths on that same Linux host, including when running from a container.
 
-When available, setup can run `systemctl --user enable --now podman.socket`
+When available, advanced setup can run `systemctl --user enable --now podman.socket`
 after separate confirmation. The socket is used for host-side launch
-operations. Without a working user manager, setup
+operations. Without a working user manager, advanced setup
 prints foreground `podman system service --time=0` instructions and stays
-incomplete until an endpoint is verified. It does not leave a background daemon
-or repair an administrator-owned `/run` directory. A service enabled before
+incomplete until an endpoint is verified. Basic setup never starts or enables
+a service. Neither leaves a background daemon
+or repairs an administrator-owned `/run` directory. A service enabled before
 later cancellation is reported and retained, since other clients may use it.
 
-Review the settings and image plan before approving preparation. A separate
-refresh question allows rebuilding prepared images/guard. Builds and pulls are
+Basic setup displays the plan and then applies it, refreshing prepared images
+and recompiling the guard where applicable. In advanced setup, review the
+settings and image plan before approving preparation; a separate refresh
+question allows rebuilding prepared images/guard. Builds and pulls are
 host maintenance: their network traffic, including build-time package downloads,
 is outside runtime egress filtering even when the chosen session mode is offline.
-Consent grants exact maintenance authorization only to these preparation
-commands. It is not saved or enabled for subsequent ordinary launches.
+Applying the basic plan, or advanced consent, grants exact maintenance
+authorization only to these preparation commands. It is not saved or enabled
+for subsequent ordinary launches.
 
 The runtime image is built from `Containerfile` (the default `recipe` path)
-when no suitable image exists or refresh is approved. The build downloads the
+when no suitable image exists, on every basic setup, or when advanced refresh
+is approved. The build downloads the
 pinned `agy` release artifact and verifies its SHA-512; this traffic is host
 maintenance. `container-entrypoint.sh` is installed with the release because the
 profile lists it in `install.files`, and qualification binds it.
@@ -447,6 +518,7 @@ cd /path/to/my-project
 "$HOME/.local/bin/antigravity-container"
 "$HOME/.local/bin/antigravity-container" --container-shell
 "$HOME/.local/bin/antigravity-container" --container-setup
+"$HOME/.local/bin/antigravity-container" --container-advanced-setup
 ```
 
 Setup does not edit shell startup files. If the command directory is absent from
@@ -463,7 +535,7 @@ isolated home; unset it deliberately rather than expecting setup to discard it.
 
 The installation and command remain outside writable mounts on every managed
 launch, including unrestricted mode. A future worktree parent containing them
-is rejected with relocation guidance. Rerun setup to change saved workspace
+is rejected with relocation guidance. Rerun `--container-advanced-setup` to change saved workspace
 scope, or invoke the installed wrapper directly for per-invocation choices.
 The invoked command's own path is checked as well as the configured path,
 including relative invocation, copied dispatchers and symlink aliases. A command
@@ -518,10 +590,12 @@ recreate a retired command or adapt an older launch helper's interface.
 ## Windows with Podman machine
 
 On Windows, setup runs from the checkout through the PowerShell entry, in an
-interactive window:
+interactive window. Use basic setup for routine installation, or advanced setup
+to review every choice:
 
 ```powershell
 .\antigravity-container.ps1 --container-setup
+.\antigravity-container.ps1 --container-advanced-setup
 ```
 
 The entry first checks these things, and stops with status 1 when one fails:
@@ -539,7 +613,8 @@ The entry first checks these things, and stops with status 1 when one fails:
   (status 125). Run `wsl --terminate podman-machine-default`, then start the
   machine with Podman.
 
-It then runs `bash antigravity-container.sh --container-setup` inside that
+It then runs the selected command, for example
+`bash antigravity-container.sh --container-setup`, inside that
 distribution as its user (`user`, or `ANTIGRAVITY_CONTAINER_WSL_USER`), starting in
 the checkout's drive mount, for example `/mnt/c/Work/antigravity-container`.
 
@@ -566,7 +641,8 @@ managed-command lines, and print that the Windows entry starts sessions; the
 entry then prints the exact command. The pending authentication steps are for
 PowerShell too:
 
-- a postponed `account` sign-in names `antigravity-container.ps1`, with no
+- the `account` sign-in action, printed by basic setup or after a declined or
+  failed advanced sign-in, names `antigravity-container.ps1`, with no
   arguments: sign in inside that interactive session;
 - the `gemini` method asks to set `$env:GEMINI_API_KEY = '...'` in PowerShell
   before `antigravity-container.ps1`. The entry forwards that variable by name.
@@ -574,18 +650,20 @@ PowerShell too:
   [Antigravity authentication](../README.md#authentication-and-persistent-state) for
   `modelProvider`.
 
-The interactive sign-in that setup offers runs `agy` in the machine. Choose
+Only advanced setup offers the interactive sign-in, which runs `agy` in the
+machine. After basic setup, including `--container-install`, start
+`antigravity-container.ps1` from a project directory instead. Either way, choose
 Google sign-in, open the printed URL in a Windows browser and enter the code in
-the PowerShell window, then exit `agy`. The tokens stay in the machine user's
+the PowerShell window; after the setup offer, exit `agy`. The tokens stay in the machine user's
 Antigravity state (`~/.gemini` in shared state mode), separate from Antigravity
 or Gemini CLI on Windows.
 
 `.\antigravity-container.ps1 --container-install` runs the same checks, copies
 the checkout's setup inputs and Windows scripts into
 `%LOCALAPPDATA%\Programs\antigravity-container`, adds that folder to the user
-`PATH`, and then runs setup from that copy. Later, `antigravity-container
---container-setup` also runs from the installed copy, so the checkout can be
-deleted.
+`PATH`, and then runs basic setup from that copy. Later, `antigravity-container
+--container-setup` and `antigravity-container --container-advanced-setup` also
+run from the installed copy, so the checkout can be deleted.
 
 Setup then works as on Linux:
 
@@ -593,16 +671,20 @@ Setup then works as on Linux:
   the state go to the distribution's native storage, at the default paths
   above;
 - setup finds the machine's own service at
-  `/run/user/<uid>/podman/podman.sock`, so it offers provider, offline, mirror and
+  `/run/user/<uid>/podman/podman.sock`. Basic setup selects provider with the
+  `account` method. Advanced setup offers provider, offline, mirror and
   unrestricted networking, with provider and the `account` method as the
   default (see [Choices and preparation](#choices-and-preparation));
-- host CA trust offers the machine's system bundle. On a network that
+- basic setup resolves the machine paths itself. Advanced setup asks for them
+  and labels each as a path inside the Linux Podman Machine;
+- host CA trust proposes a bundle path inside the machine. On a network that
   intercepts TLS, that bundle contains the interception CA only after
   `podman machine set --import-native-ca` (Podman 6.0 or later), which fails
   while the machine runs: stop it first. Podman then imports the CAs that
   Windows trusts at every machine start and runs `update-ca-trust`. Run it
-  before setup, then answer yes to host CA trust and keep the proposed bundle;
-  otherwise pulls, builds and sessions fail certificate verification. The
+  before setup, then answer yes to host CA trust and give the imported bundle
+  path inside the machine if it differs from the proposed path; otherwise
+  pulls, builds and sessions fail certificate verification. The
   guide section
   [Trusting a host CA on Windows](windows.md#trusting-a-host-ca-on-windows)
   gives the commands;
@@ -614,8 +696,8 @@ Setup then works as on Linux:
 After a successful setup the entry says to start sessions with
 `antigravity-container.ps1` from a project directory. A launch looks for the
 installation at `~/.local/lib/antigravity-container` in the distribution. When
-setup installed it elsewhere, set `ANTIGRAVITY_CONTAINER_WSL_INSTALLATION` to that
-absolute path. When the machine is recreated, the installation is gone, and a
+advanced setup installed it elsewhere, set `ANTIGRAVITY_CONTAINER_WSL_INSTALLATION`
+to that absolute path before running basic setup or launching. When the machine is recreated, the installation is gone, and a
 launch asks to rerun setup.
 
 On Windows, the operator's toolchain library stays in the machine. Use
@@ -646,8 +728,18 @@ Completion distinguishes:
 | setup incomplete | A prerequisite/preparation/smoke step failed. Setup returns nonzero and leaves the last activated release selected. |
 
 For the `account` method, `agy` has no login command: Google sign-in happens in
-its own interactive session. The profile therefore declares empty `login_args`,
-and setup asks `Run Antigravity account sign-in now? It opens Antigravity
+its own interactive session. The profile therefore declares empty `login_args`.
+
+Basic setup never asks to sign in and starts no `agy` session. It reports
+`Authentication: pending`, says that existing shared account credentials may
+already be usable, and prints `Next authentication action: <command> (sign in
+inside the interactive session, or reuse your selected existing account
+state).` The command is the managed command on Linux, the Mac command on macOS
+or `antigravity-container.ps1` on Windows. Start it from a project directory
+and complete the URL and code flow below in `agy`. If the selected state
+already holds a sign-in, `agy` reuses it.
+
+Advanced setup asks `Run Antigravity account sign-in now? It opens Antigravity
 interactively; exit it when signed in.` Accepting starts the installed wrapper
 with no `agy` arguments, in a private scratch workspace, with the saved mode,
 state and CA settings. Choose Google OAuth, open the printed URL in a host
@@ -681,6 +773,7 @@ Synthetic tests use fake engines, PTYs and disposable native state:
 
 ```bash
 python3 -m unittest discover -s tests -p test_setup.py -v
+python3 -m unittest discover -s tests -p test_setup_wrapper.py -v  # Antigravity's profile through its wrapper
 bash tests/run-runtime.sh --setup       # container-provided Python/native storage
 bash tests/run-runtime.sh --setup-runtime  # opt-in real rootless setup acceptance
 bash tests/run-runtime.sh --qualification  # installed-path gate and report checks
@@ -689,26 +782,29 @@ bash tests/run-runtime.sh --qualification  # installed-path gate and report chec
 Runtime checks use existing prepared images, disposable installation/state and
 an existing same-host service; they do not enable user services or access real
 credentials. Real systemd activation and optional real login require a user to
-accept their respective setup prompts. Record unexercised variants as unavailable
+accept their respective advanced setup prompts. Record unexercised variants as unavailable
 in `docs/validation.md` and retain the optional status of a real API-key request.
 
 The `container-setup` requirement coverage is:
 
 | Requirement | Verification |
 | --- | --- |
-| Dedicated interactive setup invocation | PTY early-dispatch, mixed-argument/pipeline rejection and help precedence tests |
-| Workflow questionnaire with explicit defaults | Default/retry/conflict PTY checks, saved-choice rerun and mirror acknowledgement |
-| Setup without a launch service offers only unrestricted networking | Probe order and user-manager unit tests; confirmed, declined and saved-offline questionnaires; real-wrapper PTY run with a failing `systemctl` |
-| Optional authority requires deliberate selection | Questionnaire, separate service confirmation and saved worktree and TTY checks |
+| Dedicated interactive setup invocation | PTY early-dispatch, mixed-argument/pipeline rejection and help precedence tests for both setup commands and their combination |
+| Basic setup questions and defaults | Basic prompt-sequence unit tests with fixed resource and CA defaults and the machine CA label; Antigravity basic PTY plan (`provider`, `account`, `google-account`, `yolo: True`, shared `.gemini`) with no advanced question |
+| Workflow questionnaire with explicit defaults | Default/retry/conflict advanced PTY checks and saved-choice rerun; basic rerun over saved unrestricted preferences and over a saved `gemini` method |
+| Setup without a launch service offers only unrestricted networking | Probe order and user-manager unit tests; confirmed, declined and saved-offline advanced questionnaires; real-wrapper PTY run with a failing `systemctl`; basic refusal without a verified service, prompt or mutation |
+| Optional authority requires deliberate selection | Questionnaire, separate service confirmation and saved worktree and TTY checks; basic `ANTIGRAVITY_YOLO` plan |
+| Provider residual exfiltration acknowledgement | Independent, shared and protected record unit tests; basic first-use notice and reuse after an injected refresh failure; real setup record across a failed candidate and a rerun |
+| Mirror upstream visibility acknowledgement | Advanced PTY decline, recorded acceptance, rerun without the notice and provider notice still required |
 | Saved delegation preferences are migrated | Old schema migration and managed-launch refusal tests |
 | Installed host prerequisites only | Missing command, unsupported context/platform and strict failed/malformed engine-response tests |
-| User-scoped Podman service preparation | Synthetic accepted/declined/unavailable systemd and exact-endpoint tests; real existing-service reuse |
-| Reviewed setup mutations and maintenance | Declined plan has no filesystem/image mutation; scoped maintenance/environment tests |
+| User-scoped Podman service preparation | Synthetic accepted/declined/unavailable systemd and exact-endpoint tests; basic endpoint selection without socket activation; real existing-service reuse |
+| Reviewed setup mutations and maintenance | Declined advanced plan has no filesystem/image mutation; basic forced refresh keeps `current` after an injected failure; scoped maintenance/environment tests |
 | Protected complete installation | Native manifest copy from Windows checkout; path/ancestor/overlap/state/privacy checks |
 | Installation inputs with carriage returns are refused | CRLF manifest input refused before a release exists, with the LF re-checkout command |
 | Mode-specific image and guard preparation | Inspection, recipe pin, build failure and guard preflight tests, with live smoke checks for the selected mode |
 | Persistent non-secret managed launch preferences | Schema/privacy/secret rejection, empty overrides, argv/stdin/cwd/TTY/status/signal and future-mount tests |
-| Credential-preserving authentication assistance | Synthetic empty-`login_args` session success/failure/cancellation, declined offer and absent-key cases; real setup transcripts with the offer declined and accepted (TUI quit without signing in); real sign-in operator-run |
+| Credential-preserving authentication assistance | Synthetic empty-`login_args` session success/failure/cancellation, declined offer and absent-key cases; basic pending `account` action without a prompt on Linux and Windows; real advanced setup transcripts with the offer declined and accepted (TUI quit without signing in); real sign-in operator-run |
 | Verified readiness with separate authentication status | Actual installed guard, proxy deny path, CA off/on, version/shell and explicit pending/not-applicable results |
 | Repeatable setup with owned recovery | Lock/publication/interruption/container cleanup tests; real rerun and failed-candidate rollback |
 

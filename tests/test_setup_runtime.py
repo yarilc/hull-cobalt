@@ -126,11 +126,16 @@ class SetupRuntime(unittest.TestCase):
         for tag in self.tags:
             subprocess.run(['podman', 'image', 'rm', tag], capture_output=True, timeout=30)
 
+    def acknowledged(self):
+        """Modes whose acknowledgement this installation has recorded; setup asks only for the others."""
+        record = self.root / 'network-acknowledgements.json'
+        return set(json.loads(record.read_text())) if record.exists() else set()
+
     def answers(self, mode, ca=False, method='gemini', state='isolated', signin=()):
         answers = [('Protected native installation directory', str(self.root)), ('Network mode', mode)]
-        if mode == 'provider':
+        if mode == 'provider' and mode not in self.acknowledged():
             answers += [('Acknowledge that allowed provider hosts', 'yes')]
-        elif mode == 'mirror':
+        elif mode == 'mirror' and mode not in self.acknowledged():
             answers += [('Acknowledge that approved mirror upstreams', 'yes')]
         if mode in ('provider', 'unrestricted'):
             answers += [('Authentication method', method)]
@@ -160,7 +165,8 @@ class SetupRuntime(unittest.TestCase):
             # The account method ends with the interactive sign-in offer; decline it.
             signin = [('account sign-in now?', 'no')] if mode in ('provider', 'unrestricted') and method == 'account' else []
         answers = self.answers(mode, ca=ca, method=method, state=state, signin=signin)
-        return pty_run(['bash', str(source / 'antigravity-container.sh'), '--container-setup'],
+        # The full questionnaire with explicit refresh and apply answers is advanced setup.
+        return pty_run(['bash', str(source / 'antigravity-container.sh'), '--container-advanced-setup'],
                        self.env, self.workspace, answers, timeout=240)
 
     def test_fresh_provider_new_terminal_rerun_offline_and_failed_update(self):
@@ -176,6 +182,9 @@ class SetupRuntime(unittest.TestCase):
         self.assertIn('Sandbox: ready', output)
         self.assertIn('Authentication: pending', output)
         self.assertIn('Sandbox qualification: locally-qualified', output)
+        self.assertIn('Acknowledge that allowed provider hosts', output)
+        self.assertEqual(self.acknowledged(), {'provider'})
+        self.assertEqual(json.loads((self.root / 'network-acknowledgements.json').read_text()), ['provider'])
         release = (self.root / 'current').resolve()
         reports = list((release / 'qualification').glob('*.json'))
         self.assertEqual(len(reports), 1)
@@ -219,12 +228,16 @@ class SetupRuntime(unittest.TestCase):
         self.assertEqual((self.root / 'current').resolve(), release)
         self.assertEqual(report.read_bytes(), original_report)
         self.assertEqual(set(self.root.joinpath('releases').iterdir()), old_candidates)
+        # The recorded acknowledgement survives the failed candidate and is not asked again.
+        self.assertNotIn('Acknowledge that allowed provider hosts', output)
+        self.assertEqual(self.acknowledged(), {'provider'})
         self.proxy_selection.write_text(current_proxy)
         for line in output.splitlines():
             if 'Prepared runtime image tag: ' in line:
                 self.tags.add(line.split('Prepared runtime image tag: ', 1)[1].strip())
         code, output = self.setup_run('provider')
         self.assertEqual(code, 0, output)
+        self.assertNotIn('Acknowledge that allowed provider hosts', output)
         second = (self.root / 'current').resolve()
         self.assertNotEqual(release, second)
         self.assertEqual((second / 'network/bin/sandbox-egress-guard').read_bytes(), guard)
@@ -343,7 +356,7 @@ class SetupRuntime(unittest.TestCase):
                  for prompt, answer in self.answers('provider', method='account')]
         steps += [('account sign-in now?', b'yes\n', 0), ('currently not signed in', b'\x03', 3),
                   ('again to exit', b'\x03', 1)]
-        code, output = raw_pty_run(['bash', str(ROOT / 'antigravity-container.sh'), '--container-setup'],
+        code, output = raw_pty_run(['bash', str(ROOT / 'antigravity-container.sh'), '--container-advanced-setup'],
                                    self.env, self.workspace, steps, timeout=240)
         (ROOT / '.test-state/setup-account-accepted-transcript.txt').write_text(output)
         self.assertEqual(code, 0, output)

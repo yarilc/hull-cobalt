@@ -23,7 +23,7 @@ def main():
     launcher = None
     if len(args) >= 2 and args[0] == '--managed-launcher':
         launcher, args = args[1], args[2:]
-    if '--container-help' in args or '--container-setup' in args:
+    if any(option in args for option in ('--container-help', '--container-setup', '--container-advanced-setup')):
         os.execv('/bin/bash', ['bash', str(wrapper), *args])
     if not launcher:
         raise SetupError('The managed launcher needs an update; rerun --container-setup.')

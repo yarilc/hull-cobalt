@@ -553,6 +553,7 @@ try {
         Assert-Equal 0 $r.Code 'status'
         Assert-Text 'FIXTURE_AGENT_WSL_DISTRO' $r.Out 'Windows part'
         Assert-Text 'The Podman machine is stopped' $r.Out 'machine guidance'
+        Assert-Text '--container-advanced-setup' $r.Out 'advanced setup help without a running machine'
         Assert-Equal 2 $r.Calls.Count 'only the two list calls'
     }
     Test-Case 'Setup from the Windows checkout / First setup on Windows' {
@@ -567,7 +568,17 @@ try {
         Assert-Text ('start sessions with .\' + $Name + '.ps1 from a project directory') $r.Out 'next step'
         Assert-Equal 'USERPROFILE/p' $env:WSLENV 'WSLENV restored'
     }
+    Test-Case 'Setup from the Windows checkout / Advanced setup and custom guest installation path' {
+        $env:FIXTURE_AGENT_WSL_INSTALLATION = '/home/user/custom'
+        $r = Invoke-Entry { & $Core -EntryDirectory $WinEntry -Arguments @('--container-advanced-setup') }
+        Assert-Equal 0 $r.Code 'status'
+        Assert-Equal 3 $r.Calls.Count 'running list, runtime probe, setup'
+        Assert-Equal '--container-advanced-setup' $r.Calls[2].Arguments[-1] 'setup workflow in the distribution'
+        Assert-Equal '/home/user/custom' $r.Calls[2].Env['WRAPPER_WINDOWS_INSTALLATION'] 'custom guest path'
+    }
     Test-Case 'Setup from the Windows checkout / Setup with other arguments' {
+        Assert-Refused (Invoke-Entry { & $Core -EntryDirectory $WinEntry -Arguments @('--container-advanced-setup', '--container-setup') }) '--container-setup must be used alone'
+        Assert-Refused (Invoke-Entry { & $Core -EntryDirectory $WinEntry -Arguments @('--container-advanced-setup', '--container-shell') }) '--container-advanced-setup must be used alone'
         Assert-Refused (Invoke-Entry { & $Core -EntryDirectory $WinEntry -Arguments @('--container-setup', '--container-shell') }) '--container-setup must be used alone'
         Assert-Refused (Invoke-Entry { & $Core -EntryDirectory '\\server\share\checkout' -Arguments @('--container-setup') }) 'is not a folder on a Windows drive'
     }
@@ -653,8 +664,9 @@ try {
             $r = Invoke-Entry { & (Join-Path $target ($Name + '.ps1')) -c true }
             Assert-Equal 0 $r.Code ('launch from the installed copy: ' + $r.Err)
             Assert-Equal $target (Get-LaunchCall $r).Env['WRAPPER_WINDOWS_ENTRY'] 'entry directory'
-            $r = Invoke-Entry { & (Join-Path $target 'launcher/windows/core.ps1') -EntryDirectory 'C:\Users\me\AppData\Local\Programs\fixture' -Arguments @('--container-setup') }
+            $r = Invoke-Entry { & (Join-Path $target 'launcher/windows/core.ps1') -EntryDirectory 'C:\Users\me\AppData\Local\Programs\fixture' -Arguments @('--container-advanced-setup') }
             Assert-Equal 0 $r.Code ('setup from the installed copy: ' + $r.Err)
+            Assert-Equal '--container-advanced-setup' $r.Calls[-1].Arguments[-1] 'installed workflow'
             Assert-Text ('start sessions with ' + $Name + ' from a project directory') $r.Out 'next step without .\'
         } finally {
             [IO.Directory]::Move($away, $script:Checkout)

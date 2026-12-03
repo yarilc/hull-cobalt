@@ -265,6 +265,73 @@ class SetupTests(unittest.TestCase):
             self.assertFalse(set(common.DELEGATION) & set(value))
             self.assertEqual(value['auth'], PROVIDER_METHOD)
 
+    def test_basic_questionnaire_uses_fixed_defaults_with_saved_advanced_choices(self):
+        cases = (False, True)
+        for saved in cases:
+            with self.subTest(saved=saved), patch.dict(os.environ, self.env, clear=True), \
+                    patch.object(setup, 'SOURCE', ROOT), \
+                    patch.object(setup, 'verified_endpoint', return_value='default'), \
+                    patch.object(setup, 'acknowledge_network', return_value=True), \
+                    patch('builtins.input', side_effect=['', '', '', 'yes', '']), patch('builtins.print'):
+                if saved:
+                    root, release = self.release()
+                    (root / 'current').symlink_to(release.relative_to(root))
+                    env = {'WRAPPER_WINDOWS_SETUP': '1', 'WRAPPER_WINDOWS_INSTALLATION': str(root)}
+                    saved_value = self.value | {'memory_limit': '8g', 'cpu_limit': '3', 'pids_limit': '64',
+                                                'run_timeout': '300', 'trust_ca': True,
+                                                'ca_bundle': str(self.base / 'previous.pem'),
+                                                'worktree': True}
+                    common.save(release / 'override.json', saved_value)
+                    (release / 'override.json').replace(release / 'setup.json')
+                else:
+                    env = {}
+                with patch.dict(os.environ, env):
+                    value, old = setup.questionnaire(advanced=False)
+                self.assertEqual(old is not None, saved)
+                self.assertEqual((value['network'], value['auth'], value['yolo']),
+                                 ('provider', PROVIDER_METHOD, True))
+                self.assertEqual((value['memory_limit'], value['cpu_limit'], value['pids_limit']), ('4g', '2', '512'))
+                self.assertEqual(value['run_timeout'], '300' if saved else '0')
+                self.assertEqual(value['worktree'], saved)
+                self.assertEqual(value['ca_bundle'], '/etc/ssl/certs/ca-certificates.crt')
+                self.assertEqual([call.args[0] for call in input.call_args_list], [
+                    'Agent memory limit (integer with k, m or g unit) [4g]: ',
+                    'Agent CPU limit (CPUs, up to 3 decimals) [2]: ',
+                    'Agent process limit [512]: ',
+                    'Trust a host CA bundle? (yes/no) [no]: ',
+                    ('CA bundle file (inside the Linux Podman Machine)' if saved else 'CA bundle file')
+                    + ' [/etc/ssl/certs/ca-certificates.crt]: ',
+                ])
+
+    def test_basic_rejects_an_unreadable_bundle_before_preparation(self):
+        value = self.value | {'trust_ca': True, 'ca_bundle': str(self.base / 'missing.pem')}
+        with patch.dict(os.environ, self.env, clear=True), patch.object(Path, 'cwd', return_value=self.workspace):
+            with self.assertRaisesRegex(common.SetupError, 'CA bundle must be a readable regular file'):
+                setup.planned_paths(value)
+        self.assertFalse(Path(value['installation']).exists())
+        self.assertFalse(self.calls())
+
+    def test_acknowledgements_are_independent_and_shared_with_advanced_selection(self):
+        root = Path(self.value['installation'])
+        with patch.dict(os.environ, self.env, clear=True), patch('builtins.print'), \
+                patch.object(Path, 'cwd', return_value=self.workspace):
+            with patch.object(setup, 'yes', return_value=False):
+                self.assertFalse(setup.acknowledge_network('provider', root))
+            self.assertFalse(root.exists())
+            with patch.object(setup, 'yes', return_value=True):
+                self.assertTrue(setup.acknowledge_network('mirror', root))
+                self.assertEqual(setup.read_acknowledgements(root), {'mirror'})
+                self.assertTrue(setup.acknowledge_network('provider', root))
+            with patch.object(setup, 'yes', side_effect=AssertionError('accepted mode asked again')), \
+                    patch.object(setup, 'ask', return_value='provider'):
+                self.assertEqual(setup.choose_network('offline', root), 'provider')
+        self.assertEqual(setup.read_acknowledgements(root), {'provider', 'mirror'})
+        self.assertEqual((root / 'network-acknowledgements.json').stat().st_mode & 0o777, 0o600)
+        (root / 'unsafe').symlink_to(root / 'network-acknowledgements.json')
+        (root / 'unsafe').replace(root / 'network-acknowledgements.json')
+        with self.assertRaisesRegex(common.SetupError, 'must not be a symlink'):
+            setup.read_acknowledgements(root)
+
     def questionnaire_output(self, inputs):
         answers, printed = iter(inputs), []
         with patch.dict(os.environ, self.env, clear=True), patch.object(setup, 'SOURCE', ROOT), \
@@ -523,6 +590,25 @@ class SetupTests(unittest.TestCase):
                         '{{.Host.NetworkBackend}}':'netavark'}.get(command[-1], 'true linux true')
             with self.subTest(kernel=kernel), patch.object(setup, 'run', side_effect=response):
                 setup.verify_engine(env, True)
+        self.assertFalse(self.calls())
+
+    def test_basic_selects_a_verified_saved_endpoint_after_an_unavailable_override(self):
+        value = self.value | {'endpoint': 'unix:///saved/podman.sock'}
+        with patch.dict(os.environ, self.env | {'CONTAINER_HOST': 'unix:///explicit/podman.sock'}, clear=True), \
+                patch.object(setup, 'verify_socket', side_effect=[common.SetupError('unavailable'), None]) as verify:
+            self.assertEqual(setup.verified_endpoint(value), value['endpoint'])
+        self.assertEqual([call.args[0] for call in verify.call_args_list],
+                         ['unix:///explicit/podman.sock', value['endpoint']])
+        self.assertEqual(verify.call_args.args[1]['CONTAINER_HOST'], value['endpoint'])
+
+    def test_basic_setup_never_enables_a_socket_after_verification_fails(self):
+        value = self.value | {'endpoint': 'default'}
+        with patch.dict(os.environ, self.env, clear=True), patch('builtins.print'), \
+                patch.object(setup, 'verify_socket', side_effect=common.SetupError('socket vanished')), \
+                patch.object(setup, 'user_manager', side_effect=AssertionError('user manager consulted')), \
+                patch.object(setup, 'yes', side_effect=AssertionError('unexpected prompt')):
+            with self.assertRaisesRegex(common.SetupError, 'No verified same-host Podman launch service'):
+                setup.prepare_service(value, [], advanced=False)
         self.assertFalse(self.calls())
 
     def test_user_socket_activation_requires_consent_and_exact_post_verification(self):
@@ -2054,6 +2140,13 @@ printf 'APP_TTY=%s ARGS=%s\\n' "$terminal" "$*"
             with patch.object(setup,'run',return_value=result) as run, self.assertRaises(common.SetupError):
                 setup.smoke(value,release)
             self.assertEqual(run.call_count,1)
+
+    def test_basic_authentication_prints_follow_up_without_a_prompt(self):
+        with patch.dict(os.environ, self.env, clear=True), patch('builtins.print') as printed, \
+                patch.object(setup, 'yes', side_effect=AssertionError('unexpected prompt')), \
+                patch.object(setup, 'run', side_effect=AssertionError('unexpected login')):
+            self.assertEqual(setup.authenticate(self.value | {'auth': LOGIN_METHOD}, ROOT, offer_login=False), 'pending')
+        self.assertTrue(any('Next authentication action:' in call.args[0] for call in printed.call_args_list))
 
     def test_authentication_is_optional_direct_terminal_and_no_automatic_model_call(self):
         _, release = self.release()

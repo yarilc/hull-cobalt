@@ -142,7 +142,10 @@ def read_payload(data):
     if not isinstance(value['env'], dict) or any(not VARIABLE.fullmatch(key) or not isinstance(val, str) or '\0' in val
                                                  for key, val in value['env'].items()):
         raise GuestError('Invalid guest environment records.')
-    if not isinstance(value['files'], dict) or bool(value['files']) != (value['args'] == ['--container-setup']):
+    setup_options = ('--container-setup', '--container-advanced-setup')
+    setup = any(arg in setup_options for arg in value['args'])
+    if (setup and len(value['args']) != 1
+            or not isinstance(value['files'], dict) or bool(value['files']) != setup):
         raise GuestError('Invalid guest setup inputs.')
     return value
 
@@ -271,7 +274,7 @@ def consume(directory):
     if value['files']:
         if set(MANIFEST) != set(value['files']):
             raise GuestError('Staged setup inputs do not match the installation manifest.')
-        os.execve('/bin/bash', ['bash', str(source / PROFILE.wrapper), '--container-setup'], env)
+        os.execve('/bin/bash', ['bash', str(source / PROFILE.wrapper), *value['args']], env)
     saved = load(source / 'setup.json')
     derived = runtime_environment(saved, source)
     derived.update(env)
