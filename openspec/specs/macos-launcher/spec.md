@@ -20,15 +20,24 @@ The macOS entry SHALL target Podman Machine's default machine or an explicitly n
 
 #### Scenario: Help on a fresh Mac
 - **WHEN** the operator invokes help without Podman, a running machine or installed release
-- **THEN** the entry describes requirements and setup without querying a machine or creating state
+- **THEN** the entry describes requirements and both setup commands without querying a machine or creating state
 
 ### Requirement: Protected managed installation in the guest
-The macOS entry SHALL run guided setup and every subsequent managed launch as the guest's non-root user. The active release, managed preferences, private state, credentials and egress control assets SHALL reside on protected native guest storage. The Linux launcher SHALL operate on the guest-local verified Podman engine. Setup guidance that the Linux launcher gives for a launch from the macOS entry SHALL name the macOS entry's setup, not a path inside the guest.
+The macOS entry SHALL run both setup commands and every subsequent managed launch as the guest's non-root user. The active release, managed preferences, private state, credentials and egress control assets SHALL reside on protected native guest storage. The Linux launcher SHALL operate on the guest-local verified Podman engine. Setup guidance that the Linux launcher gives for a launch from the macOS entry SHALL name the macOS entry's setup, not a path inside the guest.
 
 #### Scenario: First setup and ordinary launch
 - **WHEN** an eligible machine has no managed release and the operator runs `--container-setup` from the antigravity-container checkout
 - **THEN** the entry reaches guided setup and the accepted release is installed in guest storage
 - **AND** ordinary invocation uses that release from other projects and reports setup guidance if the release is missing
+
+#### Scenario: Advanced setup from a checkout
+- **WHEN** the operator invokes `--container-advanced-setup` alone in an interactive terminal
+- **THEN** the selected guest runs the advanced questionnaire using the same staged setup inputs as basic setup
+- **AND** the prompts distinguish guest paths from Mac paths
+
+#### Scenario: Setup option combined with another argument
+- **WHEN** either setup option is combined with another setup or session argument without a help request
+- **THEN** the entry rejects the invocation before contacting the machine
 
 #### Scenario: Interrupted update or declined setup
 - **WHEN** a refresh fails, is cancelled or is declined before activation
@@ -108,12 +117,12 @@ The macOS entry SHALL forward only wrapper settings and environment names permit
 - **THEN** they show sessions started with the managed command from a shared project, how to add `~/.local/bin` to `~/.zshrc`, where the installed copy lives, and how to remove the command and copy by hand
 
 ### Requirement: Managed command on the Mac
-After setup from the macOS entry activates the guest release, the entry SHALL install a private copy of the setup inputs on the Mac and a managed command `~/.local/bin/<name>` that runs it. The setup plan SHALL list the command under the apply consent. An unrelated file at that path SHALL stop setup before the guest is contacted. Shell startup files SHALL stay unchanged, and a failed setup SHALL keep the previous command and copy.
+After setup from the macOS entry activates the guest release, the entry SHALL install a private copy of the setup inputs on the Mac and a managed command `~/.local/bin/<name>` that runs it. The setup plan SHALL list the command before applying in either workflow. An unrelated file at that path SHALL stop setup before the guest is contacted. Shell startup files SHALL stay unchanged, and a failed setup SHALL keep the previous command and copy.
 
 #### Scenario: First setup on a Mac
 - **WHEN** the operator runs `--container-setup` from a checkout and the guest setup completes
 - **THEN** the Mac has `~/.local/lib/<name>/current` pointing at a private copy of the setup inputs, and an executable `~/.local/bin/<name>` marked as managed by setup
-- **AND** the setup plan listed the command before consent, and the last step names it
+- **AND** the setup plan listed the command before applying, and the last step names it
 - **AND** running the command from a shared project starts a session through the installed copy, also after the checkout is moved or removed
 
 #### Scenario: Command directory not on PATH
