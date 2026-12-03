@@ -27,7 +27,7 @@ By default, the wrapper SHALL mount only the physical current directory as the r
 
 ### Requirement: Explicit parent directory for worktrees
 
-With `--container-git-worktree`, the wrapper SHALL mount the immediate parent of the physical current directory at the same absolute path and retain the original working directory. It SHALL document that the entire parent, including siblings, is writable and that it does not automatically search for a Git root.
+With `--container-git-worktree`, the wrapper SHALL mount the immediate parent of the physical current directory at the same absolute path and retain the original working directory. `docs/security.md` SHALL document that the entire parent, including siblings, is writable and that it does not automatically search for a Git root.
 
 #### Scenario: Shared metadata in parent
 

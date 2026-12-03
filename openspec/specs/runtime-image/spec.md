@@ -76,7 +76,7 @@ The image recipe SHALL install an exact `@fission-ai/openspec` version recorded 
 - **THEN** the credential-free unit suite fails
 
 ### Requirement: Version updates follow explicit maintenance
-Documentation SHALL describe the update procedure:
+The Antigravity notes in `README.md` SHALL describe the update procedure:
 - read the official release manifest for each supported architecture;
 - record the new `agy` version, artifact URLs and SHA-512 values, the OpenSpec version or the base digest in the recipe;
 - rebuild explicitly with `--container-build`;

@@ -181,7 +181,7 @@ README, wrapper help and setup guidance SHALL name `--container-setup` as the fi
 
 #### Scenario: Operator chooses a mode explicitly
 - **WHEN** an operator reads the guidance
-- **THEN** it explains that `ANTIGRAVITY_CONTAINER_NETWORK` selects offline, provider or unrestricted, that builds need `ANTIGRAVITY_CONTAINER_MAINTENANCE=1`, and that selecting a mode does not prove restricted readiness
+- **THEN** it explains that `ANTIGRAVITY_CONTAINER_NETWORK` selects offline, mirror, provider or unrestricted, that builds need `ANTIGRAVITY_CONTAINER_MAINTENANCE=1`, and that selecting a mode does not prove restricted readiness
 
 ### Requirement: Preserve Podman verification response boundaries
 
@@ -210,7 +210,7 @@ The wrapper SHALL validate complete successful Podman verification responses, al
 
 ### Requirement: Document verification input boundaries
 
-Help and README SHALL explain that Unix launch endpoints require an absolute socket path beyond the root directory and that malformed or additional Podman verification records stop startup. Runtime guidance SHALL document the one-record launch format and its optional final LF.
+Help and `docs/linux.md` SHALL explain that Unix launch endpoints require an absolute socket path beyond the root directory and that malformed or additional Podman verification records stop startup. Runtime guidance SHALL document the one-record launch format and its optional final LF.
 
 #### Scenario: Diagnose rejected verification
 
@@ -224,7 +224,7 @@ An exact `ANTIGRAVITY_CONTAINER_PODMAN=1` in the launch environment SHALL stop e
 #### Scenario: Unrestricted launch with the old opt-in
 
 - **WHEN** an operator starts an unrestricted session with `ANTIGRAVITY_CONTAINER_PODMAN=1`
-- **THEN** the wrapper exits nonzero before querying an engine, names the variable, and points to image toolchains and the README section on container tests
+- **THEN** the wrapper exits nonzero before querying an engine, names the variable, and points to image toolchains and `docs/toolchains.md`
 
 #### Scenario: Configured restricted launch
 

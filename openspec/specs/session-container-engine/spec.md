@@ -179,24 +179,32 @@ The engine container SHALL receive the session's memory, CPU and process budgets
 - **THEN** the launch announces the engine's unenforced budgets with the same reasons as the agent's, and applies the process rlimit fallback where the rules allow it
 
 ### Requirement: Fixed engine hardening exceptions
+The engine container SHALL run as an unprivileged user after its startup step. Over the standard policy it SHALL relax only what nested containers and image operations need:
+- the user-namespace helper capabilities;
+- the chroot capability, for layer extraction and builds;
+- the FUSE and TUN devices;
+- an unmasked procfs;
+- disabled SELinux labelling, including explicit `label = false` in the engine image's `containers.conf`;
+- `sethostname` and `setdomainname` over the host's default seccomp profile;
+- the startup step that delegates its cgroup subtree.
 
-The engine container SHALL run as an unprivileged user after startup. Its privilege exceptions SHALL be limited to those needed for nested containers and image operations. The wrapper SHALL preserve those limits when a tool needs more.
+The wrapper SHALL NOT widen these for a nested tool.
 
 #### Scenario: Engine container inspected
-
 - **WHEN** an engine container is inspected
-- **THEN** it has exactly the user-namespace helper and chroot capabilities, FUSE and TUN devices, unmasked procfs, disabled SELinux labelling and the two additions to host-default seccomp, sethostname and setdomainname
-- **AND** startup delegates only the engine's cgroup subtree, and the running engine processes are non-root with the ownership-change capability only in their bounding set
+- **THEN** its configured user, capabilities, devices, masks, labels and seccomp profile match exactly the documented exceptions, and its running processes run as the engine user with the ownership-change capability only in their bounding set
+
+#### Scenario: Engine container configuration disables nested SELinux labeling
+- **WHEN** the session engine image's `containers.conf` is inspected
+- **THEN** it sets `label = false` under `[containers]` alongside `log_driver = "k8s-file"`, while keeping rootless private namespace defaults
 
 #### Scenario: Image operations in a session
-
-- **WHEN** a session builds an image with a RUN step or loads an image whose layers its engine does not have
-- **THEN** the operation succeeds within those exceptions
+- **WHEN** a session builds an image with a `RUN` step, or loads an image whose layers its engine does not have
+- **THEN** the operation succeeds within these exceptions
 
 #### Scenario: Tool needs more
-
-- **WHEN** a nested tool needs privileges outside those exceptions
-- **THEN** the runtime leaves its privileges as configured and the validation record describes the limitation
+- **WHEN** a nested tool fails because it needs a privilege outside these exceptions
+- **THEN** the wrapper adds nothing, and the limitation is recorded in the validation record
 
 ### Requirement: Engine lifecycle follows the session
 
@@ -340,21 +348,18 @@ When an engine is ineligible, the launch SHALL announce that systemd containers 
 - **THEN** no such notice is printed
 
 ### Requirement: Engine documentation
-
-The README SHALL describe:
-- when a session has an engine, its endpoint and how images reach it
-- its storage lifecycle, budgets and hardening exceptions
-- that a session with an engine sees the host's `/sys` read-only
+`docs/toolchains.md` (linked from `README.md`) SHALL describe:
+- when a session has an engine, its endpoint and how images reach it;
+- its storage lifecycle, budgets and hardening exceptions;
+- that a session with an engine sees the host's `/sys` read-only;
 - systemd containers and explicit nested limits: the engines where they work, the delegation exception, and what a test cannot exercise on an engine without controllers.
 
 #### Scenario: Operator reads the documentation
-
-- **WHEN** an operator reads the README section on container tests
+- **WHEN** an operator reads the container-tests section of `docs/toolchains.md`
 - **THEN** it shows how to add an image toolchain and run it from a session, and lists the engine's limits and exceptions
 
 #### Scenario: Systemd containers documented
-
-- **WHEN** an operator reads the README section on container tests
+- **WHEN** an operator reads the container-tests section of `docs/toolchains.md`
 - **THEN** it shows how to run a systemd image from a session, names the platforms where it works, and states that resource-control unit settings have no effect on an engine without controllers
 
 ### Requirement: Engine image declares its capabilities

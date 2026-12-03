@@ -8,17 +8,20 @@ while retaining operator control of destinations and client package verification
 ## Requirements
 
 ### Requirement: Operator-managed mirror library
-The host SHALL provide `--container-mirror` `add`, `list`, `remove` and `verify` through each wrapper. The private library SHALL store validated, versioned profiles on protected native storage. The release catalog SHALL supply reviewed public RPM and opt-in language profiles (`rocky9`, `al2023`, `maven-central`, `pypi`, `npm`, `crates-io`). Go upstreams MAY declare an HTTPS `sumdb` origin. Verification SHALL work on Python 3.9+ and check configured `sumdb` origins.
+The host SHALL provide `--container-mirror` `add <profile.json>`, `list`, `remove <name>` and `verify [<name>]` through each wrapper, storing validated, versioned operator profiles on protected native storage. `add` SHALL treat its argument strictly as a profile file path. Go upstreams MAY declare an HTTPS `sumdb` origin; verification SHALL work on Python 3.9+ and check `sumdb` origins.
 
 #### Scenario: Catalog profile
-- **WHEN** the operator adds a name available in the protected catalog
-- **THEN** the profile becomes installed and `list` displays its name, revision and default status
-- **AND** `list` identifies other available catalog entries
+- **WHEN** the operator passes a bare non-existent name such as `rocky9` to `--container-mirror add`
+- **THEN** the command treats it as a file path, fails before any fetch or library creation, and leaves the library unchanged
 
 #### Scenario: Reviewed public language catalog profiles
-- **WHEN** the operator lists or installs `maven-central`, `pypi`, `npm`, or `crates-io` from the release catalog
+- **WHEN** the operator installs a reviewed public language profile file (`maven-central.json`, `pypi.json`, `npm.json`, or `crates-io.json`) from a standalone toolchain repository outside writable mounts
 - **THEN** each profile installs with `default: false` and reviewed public HTTPS origins (including split `artifact_bases` for `pypi` and `crates-io`, and a small `probe_path` for `npm`)
-- **AND** no catalog profile declares LAN `addresses` or wildcard Go `module_prefixes`
+- **AND** `list` displays only installed profiles without listing bundled catalog entries
+
+#### Scenario: List shows installed profiles only
+- **WHEN** the operator runs `--container-mirror list` on an empty or missing library
+- **THEN** the output shows the mirror library path and states that no mirror profiles are installed, without creating a missing library or listing bundled catalog entries
 
 #### Scenario: Operator profile file
 - **WHEN** the operator adds a well-formed profile file outside the writable mounts of the workspace and state, including a widened worktree scope
@@ -115,7 +118,7 @@ The mirror SHALL limit the space, retention and concurrency of its private cache
 - **AND** removing or exceeding a cache entry does not bypass repository authorization
 
 ### Requirement: RPM repositories with retained signature checks
-The mirror SHALL serve RPM repository metadata and packages at local DNF `baseurl` routes. The public catalog SHALL include Rocky Linux 9 and release-specific Amazon Linux 2023 profiles. DNF configuration SHALL retain package signature checks and support metadata signature verification where provided by the repository.
+The mirror SHALL serve RPM repository metadata and packages at local DNF `baseurl` routes for configured operator profiles, including Rocky Linux 9 and release-specific split-CDN Amazon Linux 2023 layouts. DNF configuration SHALL retain package signature checks and support metadata signature verification where provided by the repository.
 
 #### Scenario: RPM download from public or LAN profile
 - **WHEN** a target selects a compatible configured public or LAN base URL and refreshes DNF metadata
