@@ -5,7 +5,7 @@
 
 ## Quick Start
 
-Clone this repository **outside** your project directories, then follow your platform below.
+Clone this repository **outside** your project directories, then follow your platform below. Managed restricted launches qualify automatically when needed, so the first launch after a reboot can take longer.
 
 ### Linux / WSL
 
@@ -26,22 +26,10 @@ antigravity-container
 
 ### macOS (Apple Silicon)
 
-Install Podman via **Homebrew** rather than the desktop/app installer, configure default machine volumes before `podman machine init`, and ensure `~/.local/bin` is on your `PATH` (see [docs/macos.md](docs/macos.md)):
+Install Podman via **Homebrew** rather than the desktop/app installer and ensure `~/.local/bin` is on your `PATH`. Stop `podman-machine-default` if it is running; `--container-setup` automatically initializes and manages a dedicated rootless `sandboxes` Podman Machine (4 CPUs, 8 GiB memory, 100 GiB disk, `/Users` and `/Volumes` mounted) and persists wrapper state, shared directories, mirror profiles, preferences, and toolchain recipes on the Mac under `~/.config/sandboxes/` (see [docs/macos.md](docs/macos.md)):
 
 ```bash
 brew update && brew install podman
-
-mkdir -p ~/.config/containers
-cat << 'EOF' > ~/.config/containers/containers.conf
-[machine]
-volumes = [
-  "/Users:/Users",
-  "/Volumes:/Volumes"
-]
-EOF
-
-podman machine init
-podman machine start
 
 # Add ~/.local/bin to ~/.zshrc (open a new terminal or export it now)
 export PATH="$HOME/.local/bin:$PATH"
@@ -50,14 +38,14 @@ export PATH="$HOME/.local/bin:$PATH"
 cd /path/to/antigravity-container
 ./antigravity-container.sh --container-setup
 
-# Start a session from any shared project directory
+# Start a session from any shared project directory (starts/stops the machine automatically)
 cd /path/to/my-project
 antigravity-container
 ```
 
 ### Windows (PowerShell 5.1 / 7)
 
-Prerequisites: a running rootless Podman Machine with the WSL provider (`podman machine start`) and PowerShell script execution enabled (`RemoteSigned`; see [docs/windows.md](docs/windows.md)).
+Prerequisites: `podman.exe` (Podman 6.0+ recommended for host CA import), WSL, and PowerShell script execution enabled (`RemoteSigned`). Stop `podman-machine-default` if it is running; `--container-install` initializes and manages the shared dedicated `sandboxes` Podman Machine automatically and persists wrapper state, shared directories, mirror profiles, preferences, and toolchain recipes on Windows under `%USERPROFILE%\.config\sandboxes\` with user-only NTFS permissions (see [docs/windows.md](docs/windows.md)):
 
 ```powershell
 # Install the managed command into %LOCALAPPDATA%\Programs\antigravity-container and run setup
@@ -106,30 +94,35 @@ Restricted modes never fall back to `unrestricted` automatically.
 
 ### Authentication and persistent state
 
-By default the session shares the host's `~/.gemini` (or
-`ANTIGRAVITY_CONTAINER_CONFIG_DIR`, an absolute path without colon, CR or LF),
-mounted at `/antigravity-home/.gemini` below an ephemeral 512 MiB home. Settings
-are at `~/.gemini/antigravity-cli/settings.json` on the host and
-`/antigravity-home/.gemini/antigravity-cli/settings.json` in the container.
+In shared mode, the configuration directory is mounted at
+`/antigravity-home/.gemini` below an ephemeral 512 MiB home. On native Linux
+it defaults to `~/.gemini`. On macOS it defaults to
+`${HOME}/.config/sandboxes/antigravity-container/config`, and on Windows to
+`%USERPROFILE%\.config\sandboxes\antigravity-container\config`.
+`ANTIGRAVITY_CONTAINER_CONFIG_DIR` can select another directory accessible
+to the launcher, using an absolute path without colon, CR or LF. Settings are
+in `antigravity-cli/settings.json` under the selected configuration directory.
 
 | `ANTIGRAVITY_CONTAINER_STATE_DIR` | State |
 | --- | --- |
-| unset or empty | Shared host `~/.gemini` (or `ANTIGRAVITY_CONTAINER_CONFIG_DIR`) below an ephemeral home |
+| unset or empty | Shared configuration below an ephemeral home |
 | a path | That private isolated home, mounted at `/antigravity-home` |
 
 A nonempty `ANTIGRAVITY_CONTAINER_STATE_DIR` conflicts with
 `ANTIGRAVITY_CONTAINER_CONFIG_DIR`, must be absolute and must not overlap the
 workspace; `.gemini` and the CA parent inside it must stay inside the home and
 be private. Earlier versions defaulted to a separate home at
-`~/.local/share/antigravity-container/home`; to keep using it, set
-`ANTIGRAVITY_CONTAINER_STATE_DIR` to that path, or sign in again with the shared
-`~/.gemini`. `ANTIGRAVITY_CONTAINER_READONLY_STATE` (`1`, `true` or `yes`) mounts
+`~/.local/share/antigravity-container/home`. On desktop the setup default for
+an isolated home is `antigravity-container/state` under the same host sandbox
+root. To use an existing isolated home, set `ANTIGRAVITY_CONTAINER_STATE_DIR`
+to its path. `ANTIGRAVITY_CONTAINER_READONLY_STATE` (`1`, `true` or `yes`) mounts
 the existing configuration read-only instead; it must exist, nothing is created,
 and `agy` cannot save sign-ins or sessions in such a launch.
 
 With shared state only `.gemini` persists; `agy` files under `~/.config`
-(plugin secrets, user scope) last only for the session. Other tools that use
-`~/.gemini`, such as Gemini CLI, then share their files with the container.
+(plugin secrets, user scope) last only for the session. With the native Linux
+shared default, other tools using `~/.gemini` share their files with the
+container. Select isolated state to give Antigravity a separate home.
 
 For account sign-in, launch from an interactive terminal and choose Google
 OAuth. The container has no D-Bus session or keyring, so `agy` uses its file
@@ -140,9 +133,9 @@ host SSH client, SSH agent, display, D-Bus, or keyring is mounted, and no port
 is published. Google account login, token reuse, and `/logout` must be verified
 with an actual account; see the validation record for current coverage.
 
-Account tokens and other state persist in the selected home. **They are
-protected only by Unix permissions, not by a passphrase**, as in the other
-wrappers: keep the directory private and protect its backups. State creation,
+Account tokens and other state persist in the selected home. Directory
+permissions protect them, including the user-only NTFS ACL on the verified
+Windows sandbox data root. Keep the directory and its backups private. State creation,
 physical path resolution, ownership, access, and permission checks complete
 after engine verification and before image inspection or build, including
 explicit rebuilds. A new state directory can therefore remain after a later
@@ -151,8 +144,8 @@ creation; this does not set the container process umask. Newly created
 directories use user-only permissions; existing directory permissions are not
 changed recursively. The state directory must belong to the caller and deny
 group/other access. Startup fails if it is not private; run `chmod 700` on an
-existing directory or select native Linux storage if the filesystem ignores
-Unix permissions (for example, some WSL Windows drive mounts). `/logout` uses
+existing directory on a POSIX filesystem. On Windows, use the verified host
+sandbox root or native Linux storage. `/logout` uses
 the CLI's native account logout behavior. Removing a container does not remove
 its persistent state.
 
@@ -182,7 +175,8 @@ are outside this version's scope.
 On Windows, set `$env:GEMINI_API_KEY` before starting the wrapper.
 Use a path inside the Podman Machine distribution for
 `ANTIGRAVITY_CONTAINER_CONFIG_DIR` and `ANTIGRAVITY_CONTAINER_STATE_DIR`.
-The managed command keeps account tokens in the machine user's state.
+The default managed command keeps account tokens in the host-backed
+configuration directory above. See [desktop setup and recovery](docs/setup.md#macos-and-windows-with-podman-machine).
 
 #### Keyring migration
 
@@ -250,8 +244,9 @@ The wrapper never edits `GEMINI.md`, `AGENTS.md` or other instruction files.
 The library contains a generated `/toolchains/toolchains.md` with the usage
 rules and every installed toolchain, plus a machine-readable
 `/toolchains/index.json`. Add one line to the project's `GEMINI.md` or
-`AGENTS.md`, or to `~/.gemini/GEMINI.md` (`/antigravity-home/.gemini/GEMINI.md`
-in the session). The `agy` binary names both files; which ones it loads was
+`AGENTS.md`, or to `GEMINI.md` in the selected configuration directory
+(`/antigravity-home/.gemini/GEMINI.md` in the session). The `agy` binary names
+both files. Which ones it loads was
 not verified without credentials.
 
 ```markdown
@@ -309,12 +304,12 @@ The launch service must be a same-host Unix endpoint such as `unix:///run/user/1
 | Guide | What it covers |
 | --- | --- |
 | [Linux & WSL](docs/linux.md) | Rootless Podman prerequisites, `podman.socket` (with/without systemd), direct launches, troubleshooting |
-| [macOS (Apple Silicon)](docs/macos.md) | Homebrew Podman, `containers.conf` / `--volume` mounts, managed Mac command, `known_hosts` reset, verification |
-| [Windows (PowerShell)](docs/windows.md) | Podman Machine WSL setup, `--container-install` / uninstall, Windows paths, Host CA, toolchains, limits |
+| [macOS (Apple Silicon)](docs/macos.md) | Homebrew Podman, dedicated `sandboxes` machine & auto start/stop, managed Mac command, verification |
+| [Windows (PowerShell)](docs/windows.md) | Dedicated `sandboxes` WSL machine & auto start/stop, `--container-install` / uninstall, Host CA, toolchains, limits |
 | [Toolchains & Container Tests](docs/toolchains.md) | Shared `/toolchains` library, the 9 standalone toolchain kits, custom recipes, session container engine & nested systemd |
 | [Dependency Mirrors & Host CA](docs/mirrors.md) | `--container-mirror` profiles, `.sandbox-mirrors.json`, LAN/public registries, corporate TLS proxy CA trust |
 | [Security, Mounts & Budgets](docs/security.md) | Workspace & Git worktree mounts, shared vs isolated state, capability drop, memory/CPU/process budgets, SELinux/AppArmor |
 
 **Contracts & maintainers:** [Setup reference](docs/setup.md) · [Network contract](docs/network-contract.md) · [Validation record](docs/validation.md)
 
-Shared components and user guides adopted from `sandbox-container` `sandbox-ref-55`.
+Shared components and user guides adopted from `sandbox-container` `sandbox-ref-56`.

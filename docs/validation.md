@@ -1,5 +1,61 @@
 # Validation record
 
+## Adoption of `sandbox-ref-56` (2026-12-04)
+
+The propagation tool updated 24 shared files and added
+`launcher/macos/machine.py` and `launcher/windows/machine.ps1`. The reference
+manifest pins `f364e6913959053be1238eef54938b0b708aeb15`. Both thin entries
+already dispatch to the shared launchers. The generated guides reproduce from
+the tag and the Antigravity notes.
+
+The checklist map is `tools/test-areas.json` with SHA-256
+`f124dcd8048337ee3be59f9bd09a2c22206f56bb2c7fb809929868ab1091155b`.
+Independent host checks used parallel workers and private workspace storage.
+The five runtime runner attempts used one rootless Linux aarch64 engine
+sequentially (kernel `7.2.11-300.fc45.aarch64`, Podman client 4.3.1,
+server 6.2.0). The reference validation record covers the shared fixture suites.
+
+| Check | Result |
+| --- | --- |
+| `python3 -B -m unittest -v tests.test_reference_copy tests.test_alignment tests.test_agent_profile tests.test_network_runtime.NetworkRuntimeInstallation` with private `SANDBOX_TEST_TMPDIR` and `SANDBOX_TEST_STATE_ROOT` | 48 passed, including protected-ancestor validation and the installed qualification file inventory. |
+| `tests.test_setup_wrapper` | 14 passed. Covers the basic provider/account default, saved Gemini preferences, acknowledgement reuse, desktop CA handoff, budgets, and preservation of the active release and portable preferences after candidate smoke failure. One existing mirror case hit `EPERM` at `socket(AF_UNIX)` before binding. The same case failed at the same call on `main` in a disposable checkout. |
+| Managed qualification with simulated engine and guard responses | The adopted gate ran real protected-path validation, provider preflight, fingerprinting and report I/O. It created and reused distinct `google-account` and `gemini-api` reports and created separate evidence for offline mode. A simulated Gemini gate failure preserved the Google account report and published no Gemini report. The live acceptance test covers piped input after qualification and refusal before application startup on failure. |
+| `bash tests/run-runtime.sh` with `--setup-runtime`, `--qualification`, `--wrapper`, no options, and `--network` | Unavailable. Each exited 1 before test discovery because `localhost/antigravity-cli:latest` was absent. `localhost/antigravity-guard-toolchain:development` was also absent. The pinned Node base was absent from the image cache and the remote digest manifest check failed on DNS resolution for `registry-1.docker.io`. |
+| Static checks | Tagged guide comparison, Bash syntax, compilation of both Antigravity setup test modules, strict OpenSpec change validation and `git diff --check` passed. The generated engine shim compiled and rejected only the selected qualification network creation during a standalone synthetic check. |
+
+Follow-up after closure:
+
+- WSL and native Linux adoption runner using `tools/adoption-run.sh` from
+  `sandbox-container`, including the live guard, input and report checks.
+- Complete the remaining Apple Silicon rootless `libkrun` checks and the
+  Windows PowerShell 5.1 and 7 checks. Verify overlapping sessions, host
+  configuration persistence and machine shutdown after the last session.
+  On Windows also verify setup and first launch, `--container-install`,
+  and the reference Windows validation script.
+- On both desktop platforms, verify recovery after machine recreation and
+  optional toolchain restore.
+- Verify real Google account sign-in and a separate Gemini API-key session as
+  operator checks.
+
+### Operator smoke on macOS (2026-12-04)
+
+**Passed with standard CA trust.** The operator reran the Antigravity smoke
+test with macOS host CA import disabled and reported success.
+
+**Failed with host CA import enabled.** Setup prepared the candidate images, then failed
+during credential-free qualification with `PermissionError: [Errno 13]`
+while checking `/qualification-ca`. Setup reported an incomplete candidate
+and removed its image tags. The host configuration directory remained at
+`${HOME}/.config/sandboxes/antigravity-container/config`. The setup did not
+reach an Antigravity session.
+
+The shared security probe bind-mounts the selected guest CA bundle directly
+as `/qualification-ca:ro`. The build and session paths already stage private
+CA copies with a container-readable label on SELinux. The direct probe
+mount is consistent with the permission error on the enforcing guest.
+The supplied log does not include an SELinux audit record. Repeat the macOS
+smoke with host CA trust enabled after the shared probe is corrected.
+
 ## Adoption of `sandbox-ref-55` (2026-12-03)
 
 Copied from `sandbox-container` tag `sandbox-ref-55` (commit `2239158`, `22391588aaca1e6d65092c23850324059a534f8a`): `launcher/core.sh`, `launcher/macos/entry.py`, `launcher/macos/guest.py`, `launcher/windows/core.ps1`, `setup/launch.py`, `setup/setup.py`, `tests/test_macos_launcher.py`, `tests/test_setup.py` and `tests/windows/shim_tests.ps1`.

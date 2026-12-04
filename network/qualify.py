@@ -1,5 +1,6 @@
 """Bounded installation qualification. Never runs a supplied application command."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+import fcntl
 import importlib.util
 import json
 import os
@@ -493,7 +494,7 @@ class Gate:
 
 def require_engine(argv, identity):
     """A launch that starts a container engine needs an installation with a qualified engine."""
-    if argv == ['check', '--engine'] and not identity['engine']:
+    if '--engine' in argv and not identity['engine']:
         raise GateError('the session container engine is not qualified on this installation: prepare its image '
                         'and seccomp profile with --container-setup, then rerun --container-qualify')
 
@@ -508,10 +509,49 @@ def writable(env):
     return [str(path) for path in paths]
 
 
+def reusable_report(identity, reusable, paths, *, allow_missing):
+    try:
+        report = records.read(ROOT, identity, paths)
+    except records.MissingReport:
+        if allow_missing:
+            return False
+        raise
+    return reusable and report['reusable']
+
+
+@contextmanager
+def bootstrap_lock(identity, paths, deadline):
+    directory = records.report_directory(ROOT, paths, create=True)
+    lock = directory / (records.digest(canonical(identity)) + '.lock')
+    descriptor = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise GateError('qualification lock must be a private caller-owned regular file')
+        waited = False
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if not waited:
+                    print(PREFIX + 'waiting for local qualification in another session', file=sys.stderr)
+                waited = True
+                time.sleep(min(.05, remaining))
+            else:
+                break
+        else:
+            raise GateError('timed out waiting for local qualification')
+        yield waited
+    finally:
+        os.close(descriptor)
+
+
 def main():
     global ACTIVE_GATE
-    if sys.argv[1:] not in (['qualify'], ['check'], ['check', '--engine']):
+    args = sys.argv[1:]
+    if args not in (['qualify'], ['check'], ['check', '--engine'], ['bootstrap'], ['bootstrap', '--engine']):
         raise GateError('use --container-qualify alone')
+    bootstrap = args[0] == 'bootstrap'
     env = os.environ.copy()
     name = PROFILE.env
     endpoint = env.get('CONTAINER_HOST', '')
@@ -541,29 +581,34 @@ def main():
                           '--runtime', env.get(name('NETWORK_RUNTIME_DIR'), '')))
     if mode == 'provider':
         preflight.extend(('--policy', env.get(name('NETWORK_POLICY'), ''), '--profile', env.get(name('NETWORK_PROFILE'), '')))
-    try:
-        gate.run(preflight)
-        identity, reusable = records.fingerprint(ROOT, env, gate.run, platform, gate.token)
-        require_engine(sys.argv[1:], identity)
-        if sys.argv[1] == 'check':
-            report = records.read(ROOT, identity, paths)
-            if reusable and report['reusable']:
-                report_status = records.status(ROOT, identity, paths)
-                print(PREFIX + 'status=' + report_status
-                      + ('; this installation is not release-measured' if report_status == 'locally-qualified' else ''), file=sys.stderr)
-                return
-        gate.qualify(identity)
-        gate.cleanup()
-        after, after_reusable = records.fingerprint(ROOT, env, gate.run, platform, gate.token)
-        if identity != after or reusable != after_reusable:
-            raise GateError('enforcement inputs changed during qualification')
-    finally:
-        gate.cleanup()
-    records.publish(ROOT, identity, reusable, paths, gate.engine_cgroup)
+    with ExitStack() as locks:
+        try:
+            gate.run(preflight)
+            identity, reusable = records.fingerprint(ROOT, env, gate.run, platform, gate.token)
+            require_engine(args, identity)
+            needs_gate = args[0] == 'qualify' or not reusable_report(
+                identity, reusable, paths, allow_missing=bootstrap)
+            if needs_gate and bootstrap:
+                waited = locks.enter_context(bootstrap_lock(identity, paths, gate.deadline))
+                if waited and (identity, reusable) != records.fingerprint(ROOT, env, gate.run, platform, gate.token):
+                    raise GateError('enforcement inputs changed while waiting for qualification; retry the launch')
+                needs_gate = not reusable_report(identity, reusable, paths, allow_missing=True)
+            if needs_gate:
+                if bootstrap:
+                    print(PREFIX + 'running local qualification before starting the session', file=sys.stderr)
+                gate.qualify(identity)
+                gate.cleanup()
+                after, after_reusable = records.fingerprint(ROOT, env, gate.run, platform, gate.token)
+                if identity != after or reusable != after_reusable:
+                    raise GateError('enforcement inputs changed during qualification')
+        finally:
+            gate.cleanup()
+        if needs_gate:
+            records.publish(ROOT, identity, reusable, paths, gate.engine_cgroup)
     report_status = records.status(ROOT, identity, paths)
     print(PREFIX + 'status=' + report_status
           + ('; this installation is not release-measured' if report_status == 'locally-qualified' else ''), file=sys.stderr)
-    if sys.argv[1] == 'qualify':
+    if args[0] == 'qualify':
         print('SANDBOX_QUALIFICATION_STATUS=' + report_status)
         print('SANDBOX_QUALIFICATION_OK')
 

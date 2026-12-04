@@ -26,6 +26,7 @@ def load_module(name):
 
 entry = load_module('entry')
 guest = load_module('guest')
+machine_mod = load_module('machine')
 
 
 def fixture_request(directory, **changes):
@@ -46,23 +47,29 @@ class MacOSLauncherTests(unittest.TestCase):
 
     # Managed command on the Mac (install-macos-managed-command) -----------------
 
-    def mac_main(self, home, args=('--container-setup',), root=ROOT, status=0, cwd=None, path='/usr/bin:/bin'):
+    def mac_main(self, home, args=('--container-setup',), root=ROOT, status=0, cwd=None, path='/usr/bin:/bin',
+                 import_ca=False, extra_env=None):
         """Run the entry with a stubbed machine and transport; returns (status, payloads, stdout, stderr)."""
         project = cwd or self.base / 'shared project'
         project.mkdir(parents=True, exist_ok=True)
         payloads = []
+        machine_cfg = entry.mac_machine.default_config('sandboxes', host_ram_mib=16384) | {'import_native_ca': import_ca}
 
         def invoke(transport, payload, token, bootstrap, tty):
             payloads.append(json.loads(payload))
             return status
 
         out, err = Terminal(), io.StringIO()
+        env = {'PATH': path} | (extra_env or {})
         with contextlib.ExitStack() as stack:
             stack.enter_context(patch.object(entry, 'ROOT', root))
             stack.enter_context(patch.object(entry.Path, 'home', return_value=home))
             stack.enter_context(patch.object(entry.Path, 'cwd', return_value=project))
             stack.enter_context(patch.object(entry.sys, 'platform', 'darwin'))
             stack.enter_context(patch.object(entry.os, 'uname', return_value=Mock(machine='arm64')))
+            stack.enter_context(patch.object(entry.mac_machine, 'prepare_machine_for_setup', return_value=machine_cfg))
+            stack.enter_context(patch.object(entry.mac_machine, 'machine_session',
+                                             return_value=contextlib.nullcontext()))
             stack.enter_context(patch.object(entry, 'read_machine',
                                              return_value=('core', 2222, self.base / 'key', self.base / 'machine')))
             stack.enter_context(patch.object(entry, 'establish_state', return_value=self.base / 'known_hosts'))
@@ -70,7 +77,7 @@ class MacOSLauncherTests(unittest.TestCase):
             stack.enter_context(patch('sys.stdin', new=Terminal()))
             stack.enter_context(patch('sys.stdout', new=out))
             stack.enter_context(patch('sys.stderr', new=err))
-            result = entry.main(root / entry.PROFILE.wrapper, list(args), {'PATH': path})
+            result = entry.main(root / entry.PROFILE.wrapper, list(args), env)
         return result, payloads, out.getvalue(), err.getvalue()
 
     def mac_home(self):
@@ -238,15 +245,59 @@ class MacOSLauncherTests(unittest.TestCase):
     def test_workspace_overlapping_the_mac_copy_or_command_is_refused(self):
         home, installation, command = self.mac_home()
         self.assertEqual(self.mac_main(home)[0], 0)
-        for workspace in (home / '.local', installation / 'current', command.parent):
+        for workspace in (home / '.local', installation / 'current', command.parent,
+                          home / '.config/sandboxes', home / '.local/state/sandboxes'):
             with self.subTest(workspace=workspace):
                 with self.assertRaisesRegex(entry.SetupError, 'outside the macOS entry'):
                     self.mac_main(home, args=('-c', 'true'), cwd=workspace)
 
     def test_help_requires_no_podman_or_machine(self):
-        with patch.object(entry, 'read_machine', side_effect=AssertionError), patch('sys.stdout', new=io.StringIO()) as out:
+        with patch.object(entry, 'read_machine', side_effect=AssertionError), \
+                patch.object(entry.mac_machine, 'prepare_machine_for_setup', side_effect=AssertionError), \
+                patch.object(entry.mac_machine, 'machine_session', side_effect=AssertionError), \
+                patch('sys.stdout', new=io.StringIO()) as out:
             self.assertEqual(entry.main(ROOT / PROFILE.wrapper, ['--container-advanced-setup', '--container-help'], {}), 0)
             self.assertIn('rootless Apple Silicon Podman Machine', out.getvalue())
+            self.assertIn('sandboxes', out.getvalue())
+
+    def test_entry_uses_dedicated_sandboxes_lifecycle_and_host_ca_handoff(self):
+        home, _, _ = self.mac_home()
+        # Setup forwards WRAPPER_HOST_CA_TRUST matching host machine choice; ordinary launch omits it.
+        status, payloads, _, err = self.mac_main(home, import_ca=True)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(payloads[0]['env']['WRAPPER_HOST_CA_TRUST'], '1')
+        self.assertIn(str(home / '.config/sandboxes'), payloads[0]['paths'])
+        self.assertIn(str(home / '.local/state/sandboxes'), payloads[0]['paths'])
+
+        status, payloads, _, err = self.mac_main(home, import_ca=False)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(payloads[0]['env']['WRAPPER_HOST_CA_TRUST'], '0')
+
+        status, payloads, _, err = self.mac_main(home, args=('-c', 'true'))
+        self.assertEqual(status, 0, err)
+        self.assertNotIn('WRAPPER_HOST_CA_TRUST', payloads[0]['env'])
+
+        # Ordinary launch against missing machine refuses without creating it, and running conflict stops setup & launch.
+        project = self.base / 'shared project'
+        project.mkdir(parents=True, exist_ok=True)
+        for listing, args, expected in (
+            ([], ['-c', 'true'], 'Run --container-setup'),
+            ([{'Name': 'podman-machine-default', 'Running': True, 'Starting': False}],
+             ['-c', 'true'], 'podman-machine-default'),
+            ([{'Name': 'podman-machine-default', 'Running': True, 'Starting': False}],
+             ['--container-setup'], 'podman-machine-default'),
+        ):
+            with self.subTest(args=args, expected=expected), \
+                    patch.object(entry, 'ROOT', ROOT), \
+                    patch.object(entry.Path, 'home', return_value=home), \
+                    patch.object(entry.Path, 'cwd', return_value=project), \
+                    patch.object(entry.sys, 'platform', 'darwin'), \
+                    patch.object(entry.os, 'uname', return_value=Mock(machine='arm64')), \
+                    patch.object(entry.mac_machine, 'run_podman',
+                                 return_value=subprocess.CompletedProcess([], 0, stdout=json.dumps(listing), stderr='')), \
+                    patch('sys.stdin', new=Terminal()), patch('sys.stdout', new=Terminal()):
+                with self.assertRaisesRegex(entry.SetupError, expected):
+                    entry.main(ROOT / entry.PROFILE.wrapper, args, {'PATH': '/usr/bin'})
 
     def test_machine_selection_and_unverified_metadata(self):
         payload = {'Name': 'selected', 'State': 'running', 'Rootful': False, 'ConfigDir': {'Path': '/host/config'},
@@ -464,6 +515,445 @@ class MacOSLauncherTests(unittest.TestCase):
         self.assertEqual(report.returncode, 17, report.stderr)
         self.assertEqual((report.stdout, report.stderr), (b'output\n', b'diagnostic\n'))
         self.assertEqual(status.read_text(), 'closed')
+
+    def test_check_host_sandbox_dir_refuses_unsafe_permissions_and_symlinks(self):
+        home = self.base / 'mac-home'
+        (home / '.config').mkdir(mode=0o700, parents=True)
+        sandboxes = home / '.config/sandboxes'
+        # Missing directory under trusted parent is allowed (setup will create it).
+        self.assertEqual(entry.check_host_sandbox_dir(sandboxes), sandboxes)
+        # Private 0700 directory is accepted.
+        sandboxes.mkdir(mode=0o700)
+        self.assertEqual(entry.check_host_sandbox_dir(sandboxes), sandboxes)
+        # Mode 0755 is refused without mutating existing permissions.
+        sandboxes.chmod(0o755)
+        with self.assertRaisesRegex(entry.SetupError, 'chmod 700'):
+            entry.check_host_sandbox_dir(sandboxes)
+        self.assertEqual(sandboxes.stat().st_mode & 0o777, 0o755)
+        sandboxes.rmdir()
+        # Symlink is refused.
+        real = self.base / 'real-sandboxes'
+        real.mkdir(mode=0o700)
+        sandboxes.symlink_to(real, target_is_directory=True)
+        with self.assertRaisesRegex(entry.SetupError, 'symbolic link'):
+            entry.check_host_sandbox_dir(sandboxes)
+
+    def test_entry_forwards_host_sandbox_dir_on_setup_and_ordinary_launch(self):
+        home = self.base / 'mac-entry-home'
+        (home / '.config/sandboxes').mkdir(mode=0o700, parents=True)
+        project = self.base / 'mac-project'
+        project.mkdir(mode=0o700)
+        key = self.base / 'ssh-key'
+        key.write_text('key')
+        key.chmod(0o600)
+        cfg_dir = self.base / 'machine-cfg'
+        cfg_dir.mkdir(mode=0o700)
+        script = self.base / 'checkout' / PROFILE.wrapper
+        script.parent.mkdir(mode=0o700)
+        script.write_text('#!/bin/bash\n')
+        captured = []
+        def fake_invoke(_transport, payload, _token, _guest, _tty):
+            captured.append(json.loads(payload.decode('ascii')))
+            return 0
+        # Ordinary launch: forwards WRAPPER_HOST_SANDBOX_DIR and strips caller spoof.
+        (home / '.local/state' / PROFILE.name / 'macos').mkdir(mode=0o700, parents=True)
+        kh = home / '.local/state' / PROFILE.name / 'macos' / 'known_hosts'
+        kh.write_text('podman-machine-sandboxes ssh-ed25519 AAAA\n')
+        kh.chmod(0o600)
+        previous_cwd = Path.cwd()
+        os.chdir(project)
+        self.addCleanup(os.chdir, previous_cwd)
+        @contextlib.contextmanager
+        def noop_session(*_args, **_kwargs):
+            yield
+        with patch.object(entry.sys, 'platform', 'darwin'), \
+                patch.object(entry.os, 'uname', return_value=type('U', (), {'machine': 'arm64'})()), \
+                patch.object(entry.Path, 'home', return_value=home), \
+                patch.object(entry.mac_machine, 'machine_session', side_effect=noop_session), \
+                patch.object(entry, 'read_machine', return_value=('core', 2222, key, cfg_dir)), \
+                patch.object(entry, 'invoke', side_effect=fake_invoke):
+            status = entry.main(script, ['-c', 'true'], {'PATH': '/usr/bin', 'WRAPPER_HOST_SANDBOX_DIR': '/spoof'})
+            self.assertEqual(status, 0)
+            self.assertEqual(captured[-1]['env']['WRAPPER_HOST_SANDBOX_DIR'], str((home / '.config/sandboxes').resolve()))
+            # Setup launch also forwards WRAPPER_HOST_SANDBOX_DIR.
+            with patch.object(entry.sys.stdin, 'isatty', return_value=True), \
+                    patch.object(entry.sys.stdout, 'isatty', return_value=True), \
+                    patch.object(entry, 'setup_inputs', return_value={'agent/profile.json': b'{}'}), \
+                    patch.object(entry.mac_machine, 'prepare_machine_for_setup',
+                                 return_value={'import_native_ca': False}), \
+                    patch.object(entry, 'install_mac_command'), \
+                    patch('builtins.print'):
+                status = entry.main(script, ['--container-setup'], {'PATH': '/usr/bin'})
+            self.assertEqual(status, 0)
+            self.assertEqual(captured[-1]['env']['WRAPPER_HOST_SANDBOX_DIR'], str((home / '.config/sandboxes').resolve()))
+
+    def test_guest_consume_admits_virtiofs_host_state_and_rejects_control_or_sibling_overlaps(self):
+        host_root = self.base / 'shared-sandboxes'
+        host_root.mkdir(mode=0o700)
+        with patch.object(guest, 'mount_at', return_value={'fstype': 'virtiofs', 'options': 'rw,nosuid'}):
+            self.assertEqual(guest.host_sandbox_root(str(host_root)), host_root.resolve())
+        for bad_mount in ({'fstype': 'ext4', 'options': 'rw'}, {'fstype': 'virtiofs', 'options': 'ro'}):
+            with patch.object(guest, 'mount_at', return_value=bad_mount), self.assertRaises(guest.GuestError):
+                guest.host_sandbox_root(str(host_root))
+        # Build a staged release + setup.json pointing config_dir at <host_root>/<wrapper>/config.
+        inst = self.base / 'guest-inst'
+        release = inst / 'releases' / 'r1'
+        release.mkdir(mode=0o700, parents=True)
+        for sub in ('setup', 'network', 'agent', 'launcher/macos'):
+            (release / sub).mkdir(mode=0o700, parents=True)
+        for rel in ('setup/common.py', 'setup/launch.py', 'network/agent_profile.py',
+                    'network/agent_budgets.py', 'agent/profile.json', 'agent/policies/default.json',
+                    'launcher/macos/guest.py'):
+            dst = release / rel
+            dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            dst.write_bytes((ROOT / rel).read_bytes())
+        cmd = self.base / 'guest-bin' / PROFILE.name
+        cmd.parent.mkdir(mode=0o700)
+        cmd.write_text('#!/bin/sh\n')
+        cmd.chmod(0o700)
+        guest_home = self.base / 'guest-home'
+        guest_home.mkdir(mode=0o700)
+        project = self.base / 'shared-project'
+        project.mkdir(mode=0o700)
+        runtime_dir = self.base / 'guest-runtime'
+        runtime_dir.mkdir(mode=0o700)
+        lease_dir = runtime_dir / ('sandbox-macos-' + 'c' * 32)
+        lease_dir.mkdir(mode=0o700)
+        (project / ('.sandbox-macos-share-' + 'c' * 32)).write_bytes(b'sandbox-macos-share\n')
+        setup_data = {
+            'schema_version': 3, 'installation': str(inst), 'command': str(cmd),
+            'network': 'offline', 'auth': 'none', 'state_dir': '',
+            'config_dir': str(host_root / PROFILE.name / 'config'),
+            'runtime_dir': str(self.base / 'egress-rt'), 'endpoint': 'default',
+            'yolo': False, 'worktree': False, 'trust_ca': False, 'ca_bundle': '',
+            'image': PROFILE.image('agent', 'latest'), 'image_id': '', 'proxy_image': '',
+            'toolchain_image': '', 'guard_sources_sha256': '',
+            'engine_image': '', 'engine_sources_sha256': '', 'engine_seccomp_sha256': '',
+            'memory_limit': '4g', 'cpu_limit': '2', 'pids_limit': '512', 'run_timeout': '0',
+        }
+        setup_json = release / 'setup.json'
+        setup_json.write_text(json.dumps(setup_data))
+        setup_json.chmod(0o600)
+        def fake_mount(path):
+            p = Path(path).resolve()
+            if p == project or project in p.parents or p == host_root or host_root in p.parents:
+                return {'fstype': 'virtiofs', 'options': 'rw,nosuid', 'target': str(self.base)}
+            return {'fstype': 'ext4', 'options': 'rw', 'target': '/'}
+        req = {
+            'wrapper': PROFILE.name, 'directory': str(project), 'installation': str(inst),
+            'args': ['-c', 'true'],
+            'env': {'WRAPPER_HOST_SANDBOX_DIR': str(host_root)},
+            'paths': [str(host_root)], 'files': {},
+        }
+        # Load the guest module from the fake release so consume() resolves source = release.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('staged_guest', release / 'launcher/macos/guest.py')
+        staged_guest = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(staged_guest)
+        (lease_dir / 'request').write_text(json.dumps(req))
+        previous_cwd = Path.cwd()
+        self.addCleanup(os.chdir, previous_cwd)
+        with patch.object(staged_guest, 'mount_at', side_effect=fake_mount), \
+                patch.object(staged_guest.Path, 'home', return_value=guest_home), \
+                patch.object(staged_guest.os, 'execve') as execve:
+            staged_guest.consume(lease_dir)
+        execve.assert_called_once()
+        self.assertEqual(execve.call_args.args[2]['WRAPPER_HOST_SANDBOX_DIR'], str(host_root.resolve()))
+        # Control files and sibling wrappers under host_root are rejected by guest.consume().
+        for bad_cfg in (host_root, host_root / 'shared' / 'mirrors', host_root / 'other-wrapper' / 'config',
+                        host_root / PROFILE.name / 'preferences.json'):
+            setup_json.write_text(json.dumps(setup_data | {'config_dir': str(bad_cfg)}))
+            (lease_dir / 'request').write_text(json.dumps(req))
+            with self.subTest(bad_cfg=bad_cfg), \
+                    patch.object(staged_guest, 'mount_at', side_effect=fake_mount), \
+                    patch.object(staged_guest.Path, 'home', return_value=guest_home), \
+                    self.assertRaises(staged_guest.GuestError):
+                staged_guest.consume(lease_dir)
+
+
+class MacOSMachineTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(dir=test_setting('TEST_TMPDIR'))
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+        self.home = self.base / 'home'
+        self.home.mkdir(mode=0o700)
+
+    def _spawn_lock_holder(self, lock_file):
+        # Real child holding an exclusive flock on a session lock file.
+        script = (
+            'import fcntl, os, sys, time; '
+            'fd = os.open(sys.argv[1], os.O_CREAT | os.O_RDWR, 0o600); '
+            'fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); '
+            'print("locked", flush=True); '
+            'time.sleep(30)'
+        )
+        child = subprocess.Popen([sys.executable, '-IBc', script, str(lock_file)],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        def cleanup():
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+            if child.stdout:
+                child.stdout.close()
+            if child.stderr:
+                child.stderr.close()
+        self.addCleanup(cleanup)
+        self.assertEqual(child.stdout.readline().strip(), 'locked')
+        return child
+
+    def test_memory_cap_and_volume_construction(self):
+        self.assertEqual(machine_mod.default_memory_mib(32768), 8192)
+        self.assertEqual(machine_mod.default_memory_mib(16384), 8192)
+        self.assertEqual(machine_mod.default_memory_mib(8192), 4096)
+        self.assertEqual(machine_mod.default_memory_mib(2048), 2048)
+        self.assertEqual(machine_mod.default_memory_mib(0), 8192)
+
+        self.assertEqual(machine_mod.effective_volumes(Path('/Users/operator')),
+                         ('/Users:/Users', '/Volumes:/Volumes'))
+        self.assertEqual(machine_mod.effective_volumes(Path('/Volumes/Ext/operator')),
+                         ('/Users:/Users', '/Volumes:/Volumes'))
+        self.assertEqual(
+            machine_mod.effective_volumes(Path('/opt/home/operator'), ['/srv/data:/srv/data']),
+            ('/Users:/Users', '/Volumes:/Volumes',
+             '/opt/home/operator/.config/sandboxes:/opt/home/operator/.config/sandboxes',
+             '/srv/data:/srv/data'),
+        )
+        for bad in ('/Users/operator', '/Volumes/Data', '/', '/a:/b', 'relative/dir'):
+            with self.subTest(bad=bad), self.assertRaises(machine_mod.SetupError):
+                machine_mod.normalize_extra_volume(bad, check_fs=False)
+
+    def test_machine_config_persistence_and_validation(self):
+        self.assertIsNone(machine_mod.load_config(self.home))
+        cfg = machine_mod.default_config('sandboxes', host_ram_mib=16384)
+        cfg['import_native_ca'] = True
+        cfg['extra_volumes'] = ['/opt/shared:/opt/shared']
+        saved = machine_mod.save_config(self.home, cfg)
+        path = machine_mod.config_path(self.home)
+        self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(machine_mod.load_config(self.home), saved)
+
+        for broken in (
+            saved | {'schema_version': 2},
+            saved | {'unknown': True},
+            saved | {'cpus': 0},
+            saved | {'import_native_ca': 'yes'},
+            saved | {'disk_size_gib': 5},
+        ):
+            path.write_text(json.dumps(broken))
+            with self.subTest(broken=broken), self.assertRaises(machine_mod.SetupError):
+                machine_mod.load_config(self.home)
+
+        path.write_text(json.dumps(saved))
+        path.chmod(0o644)
+        with self.assertRaises(machine_mod.SetupError):
+            machine_mod.load_config(self.home)
+        path.chmod(0o600)
+
+    def test_conflict_detection_env_scrubbing_and_import_ca_diagnostics(self):
+        env = {'PATH': '/usr/bin', 'CONTAINER_HOST': 'ssh://bad', 'CONTAINER_CONNECTION': 'bad', 'DOCKER_HOST': 'tcp://x'}
+        listing = [
+            {'Name': 'podman-machine-default*', 'Running': True, 'Starting': False},
+            {'Name': 'sandboxes', 'Running': False, 'Starting': False},
+        ]
+        with patch.object(machine_mod.subprocess, 'run') as run:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=json.dumps(listing), stderr='')
+            with self.assertRaisesRegex(machine_mod.SetupError, 'podman-machine-default'):
+                machine_mod.check_no_other_running('sandboxes', env)
+            self.assertEqual(run.call_args.kwargs['env'], {'PATH': '/usr/bin'})
+
+            listing[0]['Running'] = False
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=json.dumps(listing), stderr='')
+            target = machine_mod.check_no_other_running('sandboxes', env)
+            self.assertEqual(target['Name'], 'sandboxes')
+
+            run.return_value = subprocess.CompletedProcess([], 125, stdout='', stderr='Error: unknown flag: --import-native-ca')
+            cfg = machine_mod.default_config('sandboxes', host_ram_mib=16384) | {'import_native_ca': True}
+            with self.assertRaisesRegex(machine_mod.SetupError, 'Podman to 6\\.0\\+'):
+                machine_mod.init_machine('sandboxes', cfg, self.home, env)
+
+    def test_clear_known_host_removes_only_matching_machine_alias(self):
+        known = self.home / 'known_hosts'
+        known.write_text(
+            'podman-machine-sandboxes ssh-ed25519 AAAAold\n'
+            'podman-machine-other ssh-ed25519 AAAAkeep\n'
+            'podman-machine-sandboxes,127.0.0.1 ssh-ed25519 AAAAold2\n'
+        )
+        known.chmod(0o600)
+        machine_mod.clear_known_host(known, 'sandboxes')
+        self.assertEqual(known.read_text(), 'podman-machine-other ssh-ed25519 AAAAkeep\n')
+        self.assertEqual(known.stat().st_mode & 0o777, 0o600)
+
+    def test_cold_start_uses_noninteractive_podman_with_another_default_connection(self):
+        listing = [
+            {'Name': 'podman-machine-default*', 'Default': True, 'Running': False},
+            {'Name': 'sandboxes', 'Default': False, 'Running': False},
+        ]
+        results = [
+            subprocess.CompletedProcess([], 0, stdout=json.dumps(listing), stderr=''),
+            subprocess.CompletedProcess([], 0, stdout='', stderr=''),
+            subprocess.CompletedProcess([], 0, stdout='', stderr=''),
+        ]
+        with patch.object(machine_mod.subprocess, 'run', side_effect=results) as run:
+            with machine_mod.machine_session('sandboxes', self.home, {}):
+                start = run.call_args
+                self.assertEqual(start.args[0], ['podman', 'machine', 'start', 'sandboxes'])
+                self.assertEqual(start.kwargs['timeout'], 180)
+            self.assertEqual(run.call_args.args[0], ['podman', 'machine', 'stop', 'sandboxes'])
+        self.assertEqual([call.kwargs['stdin'] for call in run.call_args_list], [subprocess.DEVNULL] * 3)
+
+    def test_multi_session_flock_starts_shares_stops_and_recovers_after_crash(self):
+        calls = []
+        state = {'running': False}
+
+        def fake_podman(args, env, *, timeout=120):
+            calls.append(args)
+            if args[:3] == ['machine', 'list', '--format']:
+                return subprocess.CompletedProcess(args, 0, stdout=json.dumps([
+                    {'Name': 'sandboxes', 'Running': state['running'], 'Starting': False},
+                ]), stderr='')
+            if args == ['machine', 'start', 'sandboxes']:
+                state['running'] = True
+                return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
+            if args == ['machine', 'stop', 'sandboxes']:
+                state['running'] = False
+                return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
+            raise AssertionError(f'unexpected podman call: {args}')
+
+        with patch.object(machine_mod, 'run_podman', side_effect=fake_podman):
+            # Single session: stopped -> start -> stop on exit.
+            with machine_mod.machine_session('sandboxes', self.home, {}):
+                self.assertTrue(state['running'])
+            self.assertFalse(state['running'])
+            self.assertIn(['machine', 'start', 'sandboxes'], calls)
+            self.assertIn(['machine', 'stop', 'sandboxes'], calls)
+
+            # Two concurrent sessions: sibling live lock prevents stop until sibling dies.
+            calls.clear()
+            sessions_dir = machine_mod.lock_root(self.home, 'sandboxes') / 'sessions'
+            sessions_dir.mkdir(parents=True, exist_ok=True)
+            sibling_lock = sessions_dir / 'sibling.lock'
+            child = self._spawn_lock_holder(sibling_lock)
+            with machine_mod.machine_session('sandboxes', self.home, {}):
+                self.assertTrue(state['running'])
+            self.assertTrue(state['running'])
+            self.assertNotIn(['machine', 'stop', 'sandboxes'], calls)
+
+            # Abrupt SIGKILL leaves sibling.lock behind; next session cleans it and stops VM.
+            child.kill()
+            child.wait()
+            self.assertTrue(sibling_lock.exists())
+            with machine_mod.machine_session('sandboxes', self.home, {}):
+                self.assertTrue(state['running'])
+            self.assertFalse(state['running'])
+            self.assertFalse(sibling_lock.exists())
+            self.assertIn(['machine', 'stop', 'sandboxes'], calls)
+
+    def test_prepare_machine_init_set_busy_and_confirmed_recreate(self):
+        known = self.home / 'known_hosts'
+        known.write_text('podman-machine-sandboxes ssh-ed25519 AAAAstale\n')
+        known.chmod(0o600)
+        podman_calls = []
+        vm = {'exists': False, 'running': False, 'cpus': 4, 'memory': 8192, 'disk': 100}
+
+        def fake_podman(args, env, *, timeout=120):
+            podman_calls.append(args)
+            if args[:3] == ['machine', 'list', '--format']:
+                items = [{'Name': 'sandboxes', 'Running': vm['running'], 'Starting': False}] if vm['exists'] else []
+                return subprocess.CompletedProcess(args, 0, stdout=json.dumps(items), stderr='')
+            if args == ['machine', 'inspect', 'sandboxes']:
+                if not vm['exists']:
+                    return subprocess.CompletedProcess(args, 125, stdout='', stderr='VM does not exist')
+                return subprocess.CompletedProcess(args, 0, stdout=json.dumps([{
+                    'Name': 'sandboxes', 'Rootful': False,
+                    'State': 'running' if vm['running'] else 'stopped',
+                    'Resources': {'CPUs': vm['cpus'], 'Memory': vm['memory'], 'DiskSize': vm['disk']},
+                }]), stderr='')
+            if args[:2] == ['machine', 'init']:
+                vm['exists'] = True
+                vm['cpus'] = int(args[args.index('--cpus') + 1])
+                vm['memory'] = int(args[args.index('--memory') + 1])
+                vm['disk'] = int(args[args.index('--disk-size') + 1])
+                return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
+            if args[:2] == ['machine', 'set']:
+                if '--cpus' in args:
+                    vm['cpus'] = int(args[args.index('--cpus') + 1])
+                if '--memory' in args:
+                    vm['memory'] = int(args[args.index('--memory') + 1])
+                return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
+            if args == ['machine', 'stop', 'sandboxes']:
+                vm['running'] = False
+                return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
+            if args == ['machine', 'rm', '-f', 'sandboxes']:
+                vm['exists'] = False
+                vm['running'] = False
+                return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
+            raise AssertionError(f'unexpected podman call: {args}')
+
+        with patch.object(machine_mod, 'run_podman', side_effect=fake_podman), \
+                patch.object(machine_mod, 'host_memory_mib', return_value=16384):
+            # 1. First basic setup initializes machine with --import-native-ca and clears stale known_hosts.
+            cfg = machine_mod.prepare_machine_for_setup(
+                'sandboxes', self.home, {}, advanced=False, known_hosts_path=known,
+                ask_fn=lambda *_: '', yes_fn=lambda *_: True, print_fn=lambda *_: None,
+            )
+            self.assertTrue(cfg['import_native_ca'])
+            self.assertEqual((cfg['cpus'], cfg['memory_mib'], cfg['disk_size_gib']), (4, 8192, 100))
+            init_call = next(c for c in podman_calls if c[:2] == ['machine', 'init'])
+            self.assertIn('--import-native-ca', init_call)
+            self.assertIn('/Users:/Users', init_call)
+            self.assertIn('/Volumes:/Volumes', init_call)
+            self.assertEqual(known.read_text(), '')
+            self.assertEqual(machine_mod.load_config(self.home), cfg)
+
+            # 2. Active sibling session blocks advanced in-place resource mutation.
+            sessions_dir = machine_mod.lock_root(self.home, 'sandboxes') / 'sessions'
+            child = self._spawn_lock_holder(sessions_dir / 'other.lock')
+            vm['running'] = True
+            answers = iter(['6', '8192', '100', 'none'])
+            with self.assertRaisesRegex(machine_mod.SetupError, 'Another sandbox wrapper session'):
+                machine_mod.prepare_machine_for_setup(
+                    'sandboxes', self.home, {}, advanced=True, known_hosts_path=known,
+                    ask_fn=lambda *_: next(answers), yes_fn=lambda *_: True, print_fn=lambda *_: None,
+                )
+            child.kill()
+            child.wait()
+
+            # 3. Once idle, advanced setup updates CPUs in place via set without rm.
+            podman_calls.clear()
+            answers = iter(['6', '8192', '100', 'none'])
+            cfg2 = machine_mod.prepare_machine_for_setup(
+                'sandboxes', self.home, {}, advanced=True, known_hosts_path=known,
+                ask_fn=lambda *_: next(answers), yes_fn=lambda *_: True, print_fn=lambda *_: None,
+            )
+            self.assertEqual(cfg2['cpus'], 6)
+            self.assertIn(['machine', 'set', '--cpus', '6', 'sandboxes'], podman_calls)
+            self.assertFalse(any(c[:2] == ['machine', 'rm'] for c in podman_calls))
+
+            # 4. Disk size change asks confirmation: declining keeps machine untouched; confirming recreates.
+            podman_calls.clear()
+            answers = iter(['6', '8192', '150', 'none'])
+            yes_answers = iter([True, False])
+            with self.assertRaisesRegex(machine_mod.SetupError, 'recreation declined'):
+                machine_mod.prepare_machine_for_setup(
+                    'sandboxes', self.home, {}, advanced=True, known_hosts_path=known,
+                    ask_fn=lambda *_: next(answers), yes_fn=lambda *_: next(yes_answers), print_fn=lambda *_: None,
+                )
+            self.assertEqual(vm['disk'], 100)
+
+            known.write_text('podman-machine-sandboxes ssh-ed25519 AAAAold\n')
+            podman_calls.clear()
+            answers = iter(['6', '8192', '150', 'none'])
+            yes_answers = iter([True, True])
+            cfg3 = machine_mod.prepare_machine_for_setup(
+                'sandboxes', self.home, {}, advanced=True, known_hosts_path=known,
+                ask_fn=lambda *_: next(answers), yes_fn=lambda *_: next(yes_answers), print_fn=lambda *_: None,
+            )
+            self.assertEqual(cfg3['disk_size_gib'], 150)
+            self.assertIn(['machine', 'rm', '-f', 'sandboxes'], podman_calls)
+            self.assertTrue(any(c[:2] == ['machine', 'init'] for c in podman_calls))
+            self.assertEqual(known.read_text(), '')
 
 
 if __name__ == '__main__':

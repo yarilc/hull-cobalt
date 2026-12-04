@@ -1084,6 +1084,116 @@ class QualificationContracts(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, 'agent budgets/lifetime; rerun --container-qualify'):
                 records.read(root, self.identity(), [])
 
+    def test_managed_bootstrap_qualifies_new_boot_mode_and_budgets(self):
+        identity = dict(self.identity(), mode='offline', policy='', security={'boot': str(uuid.uuid4())})
+        new_boot = dict(identity, security={'boot': str(uuid.uuid4())})
+        mirror = dict(new_boot, mode='mirror')
+        new_budget = copy.deepcopy(mirror)
+        new_budget['hardening']['agent']['pids'] = 1024
+        gate = unittest.mock.Mock()
+        gate.deadline = time.monotonic() + 10
+        env = {'CONTAINER_HOST': 'unix:///some/socket', name('NETWORK'): 'offline'}
+        with tempfile.TemporaryDirectory(dir=test_setting('TEST_TMPDIR')) as directory, \
+                patch.object(qualify, 'ROOT', Path(directory)), patch.object(qualify, 'writable', return_value=[]), \
+                patch.object(qualify, 'Gate', return_value=gate), patch.object(records, 'code_files', return_value=()), \
+                patch.object(qualify.agent_profile, 'load', return_value=qualify.PROFILE), \
+                patch.object(records, 'fingerprint') as fingerprint, patch.dict(os.environ, env, clear=True), \
+                patch.object(sys, 'argv', ['qualify.py', 'bootstrap']), redirect_stdout(io.StringIO()) as output:
+            root = Path(directory)
+            for current in (identity, new_boot, mirror, new_budget):
+                with self.subTest(identity=current):
+                    fingerprint.return_value = current, True
+                    gate.reset_mock()
+                    qualify.main()
+                    gate.qualify.assert_called_once_with(current)
+                    self.assertEqual(records.read(root, current, [])['identity'], current)
+                    gate.reset_mock()
+                    with patch.object(qualify, 'bootstrap_lock', side_effect=AssertionError):
+                        qualify.main()
+                    gate.qualify.assert_not_called()
+            self.assertEqual(output.getvalue(), '')
+
+            path = root / 'qualification' / (records.digest(records.canonical(new_budget)) + '.json')
+            path.write_text('{}')
+            with self.assertRaises(records.PolicyError) as invalid:
+                qualify.main()
+            self.assertNotIsInstance(invalid.exception, records.MissingReport)
+            self.assertEqual(path.read_text(), '{}')
+            path.unlink()
+            path.symlink_to(root / 'missing')
+            with self.assertRaisesRegex(records.PolicyError, 'cannot be a symlink'):
+                qualify.main()
+            gate.qualify.assert_not_called()
+
+            absent = dict(new_budget, security={'boot': str(uuid.uuid4())})
+            fingerprint.return_value = absent, True
+            with patch.object(sys, 'argv', ['qualify.py', 'bootstrap', '--engine']), \
+                    self.assertRaisesRegex(qualify.GateError, 'session container engine is not qualified'):
+                qualify.main()
+            gate.qualify.assert_not_called()
+            with patch.object(sys, 'argv', ['qualify.py', 'check']), self.assertRaises(records.MissingReport):
+                qualify.main()
+            gate.qualify.assert_not_called()
+            gate.qualify.side_effect = qualify.GateError('positive control unavailable')
+            with self.assertRaisesRegex(qualify.GateError, 'positive control unavailable'):
+                qualify.main()
+            with self.assertRaises(records.MissingReport):
+                records.read(root, absent, [])
+
+    def test_concurrent_managed_bootstraps_reuse_the_first_successful_report(self):
+        identity = dict(self.identity(), mode='offline')
+        gate = unittest.mock.Mock()
+        gate.deadline = time.monotonic() + 10
+        entered, waiting, finish = threading.Event(), threading.Event(), threading.Event()
+        flock = qualify.fcntl.flock
+
+        def held_gate(_identity):
+            entered.set()
+            self.assertTrue(finish.wait(5), 'second launch did not reach the lock')
+
+        def observe_lock(descriptor, operation):
+            try:
+                flock(descriptor, operation)
+            except BlockingIOError:
+                waiting.set()
+                raise
+
+        gate.qualify.side_effect = held_gate
+        env = {'CONTAINER_HOST': 'unix:///some/socket', name('NETWORK'): 'offline'}
+        with tempfile.TemporaryDirectory(dir=test_setting('TEST_TMPDIR')) as directory, \
+                patch.object(qualify, 'ROOT', Path(directory)), patch.object(qualify, 'writable', return_value=[]), \
+                patch.object(qualify, 'Gate', return_value=gate), patch.object(records, 'code_files', return_value=()), \
+                patch.object(qualify.agent_profile, 'load', return_value=qualify.PROFILE), \
+                patch.object(records, 'fingerprint', return_value=(identity, True)), \
+                patch.object(qualify.fcntl, 'flock', side_effect=observe_lock), \
+                patch.object(sys, 'argv', ['qualify.py', 'bootstrap']), patch.dict(os.environ, env, clear=True), \
+                ThreadPoolExecutor(max_workers=2) as workers:
+            first = workers.submit(qualify.main)
+            try:
+                self.assertTrue(entered.wait(5))
+                second = workers.submit(qualify.main)
+                self.assertTrue(waiting.wait(5))
+                gate.qualify.assert_called_once_with(identity)
+            finally:
+                finish.set()
+            first.result(timeout=5)
+            second.result(timeout=5)
+            gate.qualify.assert_called_once_with(identity)
+            self.assertTrue(records.read(Path(directory), identity, [])['reusable'])
+
+    def test_bootstrap_lock_wait_is_bounded_and_interruption_releases_lock(self):
+        identity = self.identity()
+        with tempfile.TemporaryDirectory(dir=test_setting('TEST_TMPDIR')) as directory, \
+                patch.object(qualify, 'ROOT', Path(directory)), patch.object(qualify, 'ACTIVE_GATE', None):
+            with self.assertRaisesRegex(qualify.GateError, 'qualification interrupted'):
+                with qualify.bootstrap_lock(identity, [], time.monotonic() + 5):
+                    with self.assertRaisesRegex(qualify.GateError, 'timed out waiting'):
+                        with qualify.bootstrap_lock(identity, [], time.monotonic() + .1):
+                            self.fail('unexpectedly acquired the held qualification lock')
+                    qualify.interrupted(signal.SIGTERM, None)
+            with qualify.bootstrap_lock(identity, [], time.monotonic() + 5) as waited:
+                self.assertFalse(waited)
+
     def test_release_measured_requires_exact_protected_acceptance_entry(self):
         identity = self.identity()
         self.assertEqual(records.evidence_status(dict(schema=1, fingerprints=[]), identity), 'locally-qualified')

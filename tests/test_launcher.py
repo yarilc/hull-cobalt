@@ -1423,6 +1423,112 @@ class LauncherHostStateTests(LauncherCase):
         self.assertEqual(build[-3:], ['--file', str(ROOT / 'Containerfile'), str(ROOT)])
         self.assertEqual(self.create()[-1], '--dangerously-skip-permissions')
 
+    def test_host_sandbox_dir_default_shared_and_readonly_mounts(self):
+        host_root = self.base / 'host-sandboxes'
+        host_root.mkdir(mode=0o700)
+        result = self.run_wrapper(
+            '--container-build', '-c', 'true',
+            FIXTURE_SHELL_STATE_DIR='',
+            WRAPPER_HOST_SANDBOX_DIR=str(host_root),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected_config = (host_root / 'fixture-shell' / 'config').resolve()
+        expected_shared = (host_root / 'shared' / '.config/openspec').resolve()
+        self.assertTrue(expected_config.is_dir())
+        self.assertTrue(expected_shared.is_dir())
+        create = self.create()
+        self.assertIn(f'{expected_config}:/fixture-shell-home/.config/fixture-shell:rw', create)
+        self.assertIn(f'{expected_shared}:/fixture-shell-home/.config/openspec:rw', create)
+        # Read-only mode uses the same host-backed directories read-only without creating missing dirs.
+        self.log.unlink(missing_ok=True)
+        ro = self.run_wrapper(
+            '--container-build', '-c', 'true',
+            FIXTURE_SHELL_STATE_DIR='',
+            FIXTURE_SHELL_READONLY_STATE='1',
+            WRAPPER_HOST_SANDBOX_DIR=str(host_root),
+        )
+        self.assertEqual(ro.returncode, 0, ro.stderr)
+        ro_create = self.create()
+        self.assertIn(f'{expected_config}:/fixture-shell-home/.config/fixture-shell:ro', ro_create)
+        self.assertIn(f'{expected_shared}:/fixture-shell-home/.config/openspec:ro', ro_create)
+        shutil.rmtree(expected_shared)
+        missing_ro = self.run_wrapper(
+            '--container-build', '-c', 'true',
+            FIXTURE_SHELL_STATE_DIR='',
+            FIXTURE_SHELL_READONLY_STATE='1',
+            WRAPPER_HOST_SANDBOX_DIR=str(host_root),
+        )
+        self.assertEqual(missing_ro.returncode, 1)
+        self.assertIn(str(expected_shared), missing_ro.stderr)
+        self.assertFalse(expected_shared.exists())
+
+    def test_host_verified_drvfs_admission_and_fail_closed_in_core_sh(self):
+        host_root = self.base / 'drvfs-root'
+        cfg = host_root / 'fixture-shell' / 'config'
+        cfg.mkdir(parents=True, mode=0o777)
+        cfg.chmod(0o777)
+        shared = host_root / 'shared' / '.config/openspec'
+        shared.mkdir(parents=True, mode=0o777)
+        shared.chmod(0o777)
+        outside = self.base / 'outside-dir'
+        outside.mkdir(mode=0o777)
+        outside.chmod(0o777)
+        link = host_root / 'fixture-shell' / 'cfg-link'
+        link.symlink_to(cfg)
+        stat_shim = self.bin / 'stat'
+        stat_shim.write_text('#!/bin/bash\nif [[ "$2" == %a ]]; then echo 777; else exec /usr/bin/stat "$@"; fi\n')
+        stat_shim.chmod(0o755)
+        findmnt_shim = self.bin / 'findmnt'
+        findmnt_shim.write_text(
+            '#!/bin/bash\n'
+            'if [[ "$*" == *FSTYPE* ]]; then echo "${FAKE_FSTYPE:-ext4}"; exit 0; fi\n'
+            'echo "rw,relatime"\n'
+        )
+        findmnt_shim.chmod(0o755)
+        # Admitted on confirmed drvfs/9p strictly inside WRAPPER_HOST_SANDBOX_DIR with WRAPPER_HOST_SANDBOX_DRVFS=1.
+        for fstype in ('drvfs', '9p'):
+            self.log.unlink(missing_ok=True)
+            ok = self.run_wrapper(
+                '--container-build', '-c', 'true',
+                FIXTURE_SHELL_STATE_DIR='',
+                WRAPPER_HOST_SANDBOX_DIR=str(host_root),
+                WRAPPER_HOST_SANDBOX_DRVFS='1',
+                FAKE_FSTYPE=fstype,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+        # Refused when fstype is ext4 or virtiofs, even with WRAPPER_HOST_SANDBOX_DRVFS=1.
+        for fstype in ('ext4', 'virtiofs'):
+            bad = self.run_wrapper(
+                '--container-build', '-c', 'true',
+                FIXTURE_SHELL_STATE_DIR='',
+                WRAPPER_HOST_SANDBOX_DIR=str(host_root),
+                WRAPPER_HOST_SANDBOX_DRVFS='1',
+                FAKE_FSTYPE=fstype,
+            )
+            self.assertEqual(bad.returncode, 1)
+            self.assertIn('state directory must be private', bad.stderr)
+        # Refused when WRAPPER_HOST_SANDBOX_DRVFS is unset.
+        unverified = self.run_wrapper(
+            '--container-build', '-c', 'true',
+            FIXTURE_SHELL_STATE_DIR='',
+            WRAPPER_HOST_SANDBOX_DIR=str(host_root),
+            FAKE_FSTYPE='drvfs',
+        )
+        self.assertEqual(unverified.returncode, 1)
+        self.assertIn('state directory must be private', unverified.stderr)
+        # Refused when state directory is outside WRAPPER_HOST_SANDBOX_DIR or is a symlink under it.
+        for bad_cfg in (outside, link):
+            bad = self.run_wrapper(
+                '--container-build', '-c', 'true',
+                FIXTURE_SHELL_STATE_DIR='',
+                FIXTURE_SHELL_CONFIG_DIR=str(bad_cfg),
+                WRAPPER_HOST_SANDBOX_DIR=str(host_root),
+                WRAPPER_HOST_SANDBOX_DRVFS='1',
+                FAKE_FSTYPE='drvfs',
+            )
+            self.assertEqual(bad.returncode, 1, str(bad_cfg))
+            self.assertIn('state directory must be private', bad.stderr)
+
 
 class LauncherMountImageTests(LauncherCase):
     """Phase 5: mounts, toolchains, mirrors, CA and the image."""
@@ -1614,6 +1720,81 @@ class LauncherMountImageTests(LauncherCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('network mode=offline', result.stderr)
         self.assertNotIn('mirror profile=', result.stderr)
+
+    def test_only_managed_restricted_sessions_select_bootstrap_qualification(self):
+        env = self.env | self.restricted_fixture() | {'managed_qualification': '1'}
+        env['FAKE_PLATFORM'] = json.dumps({
+            'arch': os.uname().machine, 'kernel': '6.6.87.2',
+            'security': {'seccompEnabled': True, 'selinuxEnabled': False, 'apparmorEnabled': False},
+        })
+        installation = self.base / 'installed'
+        release = installation / 'releases' / 'initial'
+        release.parent.mkdir(parents=True)
+        self.wrapper.parent.rename(release)
+        wrapper = release / self.wrapper.name
+        command = self.bin / 'managed'
+        command.touch(mode=0o700)
+        launch = release / 'setup/launch.py'
+        shutil.copyfile(ROOT / 'setup/launch.py', launch)
+        (release / 'agent/policies').mkdir()
+        shutil.copyfile(ROOT / 'agent/policies/default.json', release / 'agent/policies/default.json')
+        subprocess.run([sys.executable, '-I', '-c', '''
+import sys
+from pathlib import Path
+root, command = map(Path, sys.argv[1:])
+sys.path.insert(0, str(root / 'setup'))
+from common import defaults, save
+value = defaults(root.parent.parent)
+value.update(command=str(command))
+save(root / 'setup.json', value)
+''', str(release), str(command)], env=env, check=True)
+        qualifier = release / 'network/qualify.py'
+        qualifier.write_text('import os, sys\n'
+                             'print("qualification call:", *sys.argv[1:], "stdin:", repr(sys.stdin.read()), file=sys.stderr)\n'
+                             'if sys.argv[1] == "bootstrap" and not os.getenv("ALLOW_TEST_BOOTSTRAP"):\n'
+                             '    sys.exit(19)\n')
+        direct = ['bash', str(wrapper)]
+        managed = [sys.executable, '-I', str(launch), '--managed-launcher', str(command)]
+        cases = (
+            (direct, ['-c', 'true'], {}, 0, "check stdin: ''"),
+            (managed, ['-c', 'true'], {}, 19, "bootstrap stdin: ''"),
+            (managed, ['-c', 'true'], {'WRAPPER_MACOS_INSTALLATION': str(installation)}, 19, "bootstrap stdin: ''"),
+            (managed, ['-c', 'true'], {'WRAPPER_WINDOWS_ENTRY': str(self.bin)}, 19, "bootstrap stdin: ''"),
+            (managed, ['-c', 'true'], {'ALLOW_TEST_BOOTSTRAP': '1'}, 0, "bootstrap stdin: ''"),
+            (managed, ['-c', 'true'], {'FIXTURE_SHELL_NETWORK': 'unrestricted'}, 0, None),
+            (managed, ['--container-help'], {}, 0, None),
+            (managed, ['--container-setup'], {}, 1, None),
+            (managed, ['--container-mirror', 'unknown'], {}, 1, None),
+            (managed, ['--container-qualify'], {}, 0, "qualify stdin: 'application input'"),
+        )
+        for invocation, args, extra, status, expected in cases:
+            with self.subTest(args=args, extra=extra, expected=expected):
+                self.log.unlink(missing_ok=True)
+                result = subprocess.run([*invocation, *args], env=env | extra,
+                                        cwd=self.project, input='application input',
+                                        text=True, capture_output=True, timeout=25)
+                self.assertEqual(result.returncode, status, result.stderr)
+                if expected is None:
+                    self.assertNotIn('qualification call:', result.stderr)
+                else:
+                    self.assertIn('qualification call: ' + expected, result.stderr)
+                if status == 19:
+                    self.assertFalse(any(call[0] == 'create' for call in self.calls()))
+                if 'ALLOW_TEST_BOOTSTRAP' in extra:
+                    self.assertIn('stdin:application input', result.stdout)
+
+        self.log.unlink(missing_ok=True)
+        master, slave = os.openpty()
+        try:
+            result = subprocess.run([*managed, '-c', 'true'], cwd=self.project, stdin=slave,
+                                    stdout=slave, stderr=subprocess.PIPE, text=True, timeout=25,
+                                    env=env | {'ALLOW_TEST_BOOTSTRAP': '1', 'FAKE_NO_STDIN': '1'})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("qualification call: bootstrap stdin: ''", result.stderr)
+            self.assertIn('--tty', self.create())
+        finally:
+            os.close(slave)
+            os.close(master)
 
     def test_explicit_mirror_uses_restricted_entry_without_provider_settings(self):
         values = self.restricted_fixture()

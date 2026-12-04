@@ -49,7 +49,13 @@ unset ANTIGRAVITY_CONTAINER_CONFIG_DIR
 ANTIGRAVITY_CONTAINER_STATE_DIR="$HOME/.local/share/antigravity-container/home" antigravity-container
 ```
 
-The isolated home must be caller-owned, private (`0700` on native storage; the wrapper never runs recursive `chmod`), free of escaping symlinks, and outside the workspace (and worktree parent). Unset `ANTIGRAVITY_CONTAINER_STATE_DIR` to return to shared state; the dedicated directory stays on disk.
+The isolated home must be caller-owned, private (`0700` on native storage and macOS `virtiofs`, or user-only Windows NTFS ACLs inside `%USERPROFILE%\.config\sandboxes` on Windows; the wrapper never runs recursive `chmod` or silent ACL repair), free of escaping symlinks, and outside the workspace (and worktree parent). Unset `ANTIGRAVITY_CONTAINER_STATE_DIR` to return to shared state; the dedicated directory stays on disk.
+
+### Host persistence & explicit migration on Podman Machine hosts
+
+On macOS and Windows Podman Machine hosts, user-owned state defaults to `${HOME}/.config/sandboxes/` on the host (`~/.config/sandboxes/` on macOS, `%USERPROFILE%\.config\sandboxes\` on Windows): `<wrapper>/config/` (shared state), `<wrapper>/state/` (isolated home), `<wrapper>/preferences.json` (portable non-secret setup defaults), `shared/<relative>` (shared directories such as `.config/openspec`), `shared/mirrors/` (mirror profiles), and `shared/toolchains/` (saved recipe JSONs). Managed releases, egress runtime sockets, container images, and extracted toolchain binaries/OCI stores remain on native Linux guest storage inside the machine.
+
+The wrapper never copies or merges credentials automatically. To migrate legacy guest-local credentials into host storage, stop all sessions, copy only the desired files from inside the machine into `${HOME}/.config/sandboxes/antigravity-container/config/` (verifying `chmod 700` on macOS or user-only NTFS ACLs on Windows), and rerun `--container-setup`.
 
 ## Hardening, Budgets & Lifetime
 
@@ -62,7 +68,7 @@ Every container in every network mode drops all Linux capabilities (`--cap-drop=
 | `ANTIGRAVITY_CONTAINER_PIDS_LIMIT` | `512` | Positive integer up to `4194304` |
 | `ANTIGRAVITY_CONTAINER_RUN_TIMEOUT` | `0` (disabled) | Whole seconds of container lifetime |
 
-- **Strict validation & qualification:** budgets cannot be disabled (`0`, `-1`, and `max` are rejected). `--container-setup` saves your chosen values; exporting a different value on a restricted launch stops startup until you requalify with `--container-qualify`.
+- **Strict validation and qualification:** budgets must use an accepted value from the table. `--container-setup` saves your chosen values. A restricted managed launch qualifies an exported override before starting the application when current evidence is missing.
 - **Storage note:** memory/CPU/process budgets and tmpfs sizes do **not** limit workspace or persistent state disk growth.
 - **Cgroup controller delegation:** the launcher inspects `podman info --format '{{.Host.CgroupControllers}}'` and `'{{.Host.CgroupManager}}'`. A budget whose controller is not delegated (or any cgroup budget under `cgroupfs`, such as Windows Podman Machine) is not requested and is announced with a notice. Delegated budgets are verified strictly on every launch, smoke check, and qualification (`memory.max`, `pids.max`, `cpu.max`).
 - **Process rlimit fallback:** when the `pids` controller is unavailable and the engine runs kernel >= 5.14 (`podman info --format '{{.Host.Kernel}}'`), the container's first process sets a per-session process rlimit (`{ ulimit -u N 2>/dev/null || ulimit -p N; } && exec ...`) inside its own user namespace (never `--ulimit nproc`, which would count across all containers of the user). Usable process count is slightly below `N` because startup/init tasks count against it; the session cannot raise it; host `podman exec` probes are exempt; memory and CPU budgets have **no** fallback.

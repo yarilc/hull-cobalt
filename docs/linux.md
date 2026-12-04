@@ -74,6 +74,8 @@ Continue only if the socket exists and the command prints `true`. See the [Podma
 
 Restricted launches require a protected native Linux installation outside every writable workspace, worktree parent, and state directory (caller- or root-owned, denying group/other writes; `/tmp` and Windows-mounted drvfs paths are unsuitable). Running `./antigravity-container.sh --container-setup` prepares this installation, compiles the static Landlock/seccomp guard, runs local qualification, and installs `~/.local/bin/antigravity-container`. See [docs/setup.md](setup.md) for setup details and rollback behavior.
 
+The managed command runs qualification when it needs a new report, for example after a reboot. Use `--container-qualify` to run the fixed checks for diagnostics or to prepare a report for a manual installation.
+
 With `ANTIGRAVITY_CONTAINER_NETWORK` unset or empty, a direct invocation of `antigravity-container.sh` exits with setup guidance before querying Podman or creating state; use the managed command `antigravity-container` created by `--container-setup` for everyday launches.
 
 Operators who want an explicit direct launch from a checkout can select `unrestricted` networking (image builds still require separate maintenance consent with `ANTIGRAVITY_CONTAINER_MAINTENANCE=1`; mode selection alone does not establish restricted readiness):

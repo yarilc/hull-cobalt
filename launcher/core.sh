@@ -70,7 +70,7 @@ Container options:
   --container-setup      prepare a user installation with a short questionnaire
   --container-advanced-setup
                          configure networking, paths and other installation options
-  --container-qualify    verify a prepared restricted installation with fixed local controls
+  --container-qualify    run fixed qualification controls for diagnostics or manual preparation
   --container-build      build or refresh the container image; without other
                          arguments it builds and exits
   --container-shell      start a Bash shell instead of @COMMAND@ (always Bash
@@ -78,7 +78,7 @@ Container options:
   --container-git-worktree mount the parent of the current directory read/write
                          for Git worktrees; the container starts in the current directory
   --container-toolchain  manage the shared read-only toolchain library; must be first:
-                         add <recipe.json> | list | remove <name> | verify [<name>];
+                         add <recipe.json> | list | remove <name> | verify [<name>] | restore [<name>];
                          add pulls pinned images and downloads pinned archives itself
   --container-mirror     manage dependency mirror profiles; must be first:
                          add <profile.json> | list | remove <name> | verify [<name>]
@@ -142,8 +142,8 @@ Host GNU timeout is required. Shutdown is bounded to 20 seconds, with at most
 failures are reported without changing the session or first signal status.
 Engine verification replies must contain one record, with no terminator or a
 single final LF; extra blank or nonblank records stop startup before builds.
-The macOS entry reads @P@_MACOS_MACHINE for the local machine name and
-@P@_MACOS_INSTALL_DIR for the absolute guest installation directory.
+The macOS entry reads @P@_MACOS_MACHINE for the local machine name (default:
+sandboxes) and @P@_MACOS_INSTALL_DIR for the absolute guest installation directory.
 Network restriction requires a protected
 installation outside writable workspace/state trees and host Python 3. Eligible
 Linux/WSL2 x86_64 and Apple Silicon Podman Machine Linux aarch64 installations
@@ -152,8 +152,9 @@ seccomp, a matching native guard and usable Landlock ABI >= 3.
 Unsupported setups fail closed. Image pulls/build RUN steps remain outside
 runtime filtering and require separate maintenance authorization.
 Restricted startup requires a protected static guard and SHA-256 manifest in
-network/bin plus a current protected local qualification report. Run setup or
---container-qualify alone after preparation or relevant updates. Kernel/server
+network/bin plus a current protected local qualification report. Managed launches
+qualify automatically when needed, including after a reboot. Direct use of a
+manually prepared installation requires --container-qualify. Kernel/server
 exact pins and upper bounds do not determine support. SELinux/AppArmor remains
 active when enabled; compatibility is not guaranteed and denials stop startup.
 The guard adds
@@ -256,7 +257,7 @@ core_arguments() {
     done
     # Toolchain management runs on the host and never starts a session.
     if [[ "${1:-}" == --container-toolchain ]]; then
-        [[ "${2:-}" != launch-env ]] || die 'usage: --container-toolchain add <recipe.json> | list | remove <name> | verify [<name>]'
+        [[ "${2:-}" != launch-env ]] || die 'usage: --container-toolchain add <recipe.json> | list | remove <name> | verify [<name>] | restore [<name>]'
         command -v python3 >/dev/null || die 'host Python 3 is required for the toolchain library'
         exec python3 -I "$wrapper_dir/setup/toolchains.py" "${@:2}"
     fi
@@ -738,11 +739,73 @@ require_container_label() {
 core_state() {
     image="${cfg_IMAGE:-$AGENT_IMAGE:latest}"
     state_dir="${cfg_STATE_DIR:-}"
+    if [[ -n "${WRAPPER_HOST_SANDBOX_DIR:-}" ]]; then
+        [[ "$WRAPPER_HOST_SANDBOX_DIR" == /* \
+            && "$WRAPPER_HOST_SANDBOX_DIR" != *:* \
+            && "$WRAPPER_HOST_SANDBOX_DIR" != *$'\n'* \
+            && "$WRAPPER_HOST_SANDBOX_DIR" != *$'\r'* ]] \
+            || die "invalid WRAPPER_HOST_SANDBOX_DIR: $WRAPPER_HOST_SANDBOX_DIR"
+    fi
+
+    path_fstype() {
+        local probe=$1
+        while [[ -n "$probe" && "$probe" != / && ! -e "$probe" ]]; do
+            probe=${probe%/*}
+            [[ -n "$probe" ]] || probe=/
+        done
+        command -v findmnt >/dev/null || return 1
+        findmnt -n -o FSTYPE -T "$probe" 2>/dev/null
+    }
+
+    # Admit Windows drvfs/9p paths ONLY when the Windows entry verified user-only
+    # NTFS ACLs and non-reparse-point safety (WRAPPER_HOST_SANDBOX_DRVFS=1), the
+    # path stays strictly inside WRAPPER_HOST_SANDBOX_DIR with no symlinks from
+    # that root downward, and findmnt confirms drvfs or 9p.
+    is_verified_drvfs_path() {
+        local raw=$1 root=${WRAPPER_HOST_SANDBOX_DIR:-} resolved_root resolved_path
+        local raw_root lower_raw lower_raw_root lower_root lower_path tail check part fstype
+        local -a parts=()
+        [[ "${WRAPPER_HOST_SANDBOX_DRVFS:-}" == 1 && "$root" == /* ]] || return 1
+        [[ ! -L "$root" && ! -L "$raw" ]] || return 1
+        raw_root=${root%/}
+        lower_raw=$raw
+        lower_raw_root=$raw_root
+        if [[ "$lower_raw_root" =~ ^/mnt/[A-Za-z](/|$) && "$lower_raw" =~ ^/mnt/[A-Za-z](/|$) ]]; then
+            lower_raw=${lower_raw,,}
+            lower_raw_root=${lower_raw_root,,}
+        fi
+        [[ "$lower_raw" == "$lower_raw_root" || "$lower_raw" == "$lower_raw_root/"* ]] || return 1
+        resolved_root=$(readlink -m -- "$root") || return 1
+        resolved_path=$(readlink -m -- "$raw") || return 1
+        lower_root=${resolved_root%/}
+        lower_path=$resolved_path
+        if [[ "$lower_root" =~ ^/mnt/[A-Za-z](/|$) && "$lower_path" =~ ^/mnt/[A-Za-z](/|$) ]]; then
+            lower_root=${lower_root,,}
+            lower_path=${lower_path,,}
+        fi
+        [[ "$lower_path" == "$lower_root" || "$lower_path" == "$lower_root/"* ]] || return 1
+        tail=${raw:${#raw_root}}
+        tail=${tail#/}
+        check=$raw_root
+        IFS='/' read -r -a parts <<< "$tail"
+        for part in "${parts[@]}"; do
+            [[ -n "$part" ]] || continue
+            check="$check/$part"
+            [[ ! -L "$check" ]] || return 1
+        done
+        fstype=$(path_fstype "$resolved_root") || return 1
+        [[ "$fstype" == drvfs || "$fstype" == 9p ]] || return 1
+        fstype=$(path_fstype "$resolved_path") || return 1
+        [[ "$fstype" == drvfs || "$fstype" == 9p ]]
+    }
 
     private_directory() {
-        local path=$1 mode
+        local path=$1 raw=${2:-$1} mode
         [[ -d "$path" && -r "$path" && -w "$path" && -x "$path" ]] \
             || die "state directory is not accessible: $path (grant your user access, or choose another directory)"
+        if is_verified_drvfs_path "$raw" && is_verified_drvfs_path "$path"; then
+            return 0
+        fi
         [[ $(stat -c '%u' -- "$path") == "$caller_uid" ]] \
             || die "state directory must belong to the calling user: $path"
         mode=$(stat -c '%a' -- "$path")
@@ -784,9 +847,10 @@ core_state_directories() {
         return
     fi
     if [[ -n "$state_dir" ]]; then
-        create_private_directory "$state_dir"
-        state_dir=$(resolve_state_directory "$state_dir")
-        private_directory "$state_dir"
+        local raw_state_dir=$state_dir
+        create_private_directory "$raw_state_dir"
+        state_dir=$(resolve_state_directory "$raw_state_dir")
+        private_directory "$state_dir" "$raw_state_dir"
         # Checked before its children are created (labeled when this launch created it).
         require_container_label "$state_dir" 'state directory'
         # Resolve before creating children so an existing parent symlink cannot
@@ -799,22 +863,31 @@ core_state_directories() {
             [[ "$resolved" == "$state_dir/"* ]] \
                 || die "isolated configuration escapes state home: $state_dir/$relative"
             create_private_directory "$state_dir/$relative"
-            private_directory "$state_dir/$relative"
+            private_directory "$state_dir/$relative" "$raw_state_dir/$relative"
         done
         state_mounts+=(--volume "$state_dir:$AGENT_HOME:rw")
         writable_state+=("$state_dir")
     else
-        config_dir="${cfg_CONFIG_DIR:-$HOME/$AGENT_CONFIG_HOME}"
-        create_private_directory "$config_dir"
-        config_dir=$(resolve_state_directory "$config_dir")
-        private_directory "$config_dir"
+        local host_root=${WRAPPER_HOST_SANDBOX_DIR:-}
+        local raw_config_dir shared_root raw_shared
+        if [[ -n "$host_root" ]]; then
+            raw_config_dir="${cfg_CONFIG_DIR:-$host_root/$AGENT_NAME/config}"
+            shared_root="$host_root/shared"
+        else
+            raw_config_dir="${cfg_CONFIG_DIR:-$HOME/$AGENT_CONFIG_HOME}"
+            shared_root="$HOME"
+        fi
+        create_private_directory "$raw_config_dir"
+        config_dir=$(resolve_state_directory "$raw_config_dir")
+        private_directory "$config_dir" "$raw_config_dir"
         require_container_label "$config_dir" 'state directory'
         state_mounts+=(--volume "$config_dir:$AGENT_HOME/$AGENT_CONFIG_HOME:rw")
         writable_state+=("$config_dir")
         for relative in "${AGENT_SHARED_DIRS[@]}"; do
-            create_private_directory "$HOME/$relative"
-            shared_path=$(resolve_state_directory "$HOME/$relative")
-            ((AGENT_PRIVATE_SHARED_DIRS == 0)) || private_directory "$shared_path"
+            raw_shared="$shared_root/$relative"
+            create_private_directory "$raw_shared"
+            shared_path=$(resolve_state_directory "$raw_shared")
+            ((AGENT_PRIVATE_SHARED_DIRS == 0)) || private_directory "$shared_path" "$raw_shared"
             require_container_label "$shared_path" 'state directory'
             state_mounts+=(--volume "$shared_path:$AGENT_HOME/$relative:rw")
             writable_state+=("$shared_path")
@@ -827,11 +900,16 @@ core_state_directories() {
 # isolated home itself is not mounted. Nothing is created, owner and privacy are
 # not checked, and none of them is a writable input of restricted preparation.
 core_readonly_state() {
-    local root=$HOME config relative source
-    config=${cfg_CONFIG_DIR:-$HOME/$AGENT_CONFIG_HOME}
+    local root config relative source
     if [[ -n "$state_dir" ]]; then
         root=$state_dir
         config=$state_dir/$AGENT_CONFIG_HOME
+    elif [[ -n "${WRAPPER_HOST_SANDBOX_DIR:-}" ]]; then
+        root="$WRAPPER_HOST_SANDBOX_DIR/shared"
+        config="${cfg_CONFIG_DIR:-$WRAPPER_HOST_SANDBOX_DIR/$AGENT_NAME/config}"
+    else
+        root=$HOME
+        config=${cfg_CONFIG_DIR:-$HOME/$AGENT_CONFIG_HOME}
     fi
     for relative in "$AGENT_CONFIG_HOME" "${AGENT_SHARED_DIRS[@]}"; do
         source=$root/$relative
@@ -1757,8 +1835,13 @@ core_create_start() {
     if [[ "$network_mode" != unrestricted ]] && ((qualification_probe == 0)); then
         # A session with a container engine also needs the engine's qualification.
         qualification_check=(check)
+        # setup/launch.py sets this as a non-exported readonly shell variable
+        # after validating the installed release and effective mounts.
+        if [[ ${managed_qualification:-} == 1 && ${managed_qualification@a} == r ]]; then
+            qualification_check=(bootstrap)
+        fi
         [[ -z "$engine_store" ]] || qualification_check+=(--engine)
-        env "${P}_IMAGE=$image" python3 -I "$script_dir/network/qualify.py" "${qualification_check[@]}" &
+        env "${P}_IMAGE=$image" python3 -I "$script_dir/network/qualify.py" "${qualification_check[@]}" </dev/null &
         qualification_check_pid=$!
         if wait "$qualification_check_pid"; then
             qualification_check_pid=''

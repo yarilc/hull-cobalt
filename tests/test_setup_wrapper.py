@@ -42,16 +42,28 @@ spec.loader.exec_module(setup)
 request = json.loads(sys.argv[2])
 if request['op'] == 'defaults':
     print(json.dumps(common.defaults(Path(request['installation']))))
-elif request['op'] == 'basic-refresh-failure':
-    setup.SOURCE = Path(request['source'])
-    def fail_refresh(value, previous, release, env, images, refresh, *args, **kwargs):
-        assert refresh and previous and images['runtime']
-        print('Injected refresh failure after selecting a candidate')
-        raise SystemExit(19)
-    setup.prepare_artifacts = fail_refresh
-    # This PTY test isolates the questionnaire and apply path from the engine.
+elif request['op'] == 'basic':
+    # Keep the questionnaire and release transaction while stubbing engine work.
     setup.verify_socket = lambda *args: None
     setup.verify_engine = lambda *args: None
+    setup.reverify_toolchains = lambda *args: None
+    if 'source' in request:
+        setup.SOURCE = Path(request['source'])
+    if 'ca_bundle' in request:
+        setup.system_ca_bundle = lambda: request['ca_bundle']
+    def prepare(value, previous, release, env, images, refresh, *args, **kwargs):
+        assert refresh and images['runtime']
+        if request.get('fail_refresh'):
+            assert previous
+            print('Injected refresh failure after selecting a candidate')
+            raise SystemExit(19)
+        value['proxy_image'] = 'a' * 64
+    def smoke(value, release, selinux):
+        assert common.load(release / 'setup.json') == value
+        if request.get('fail_smoke'):
+            raise setup.SetupError('synthetic candidate smoke failure')
+    setup.prepare_artifacts = prepare
+    setup.smoke = smoke
     setup.main(advanced=False)
 elif request['op'] == 'basic-authenticate':
     def refuse(*args, **kwargs):
@@ -199,7 +211,7 @@ class SetupWrapperTests(unittest.TestCase):
     PROVIDER_NOTICE = 'Acknowledge that allowed provider hosts'
 
     def basic_run(self, release, answers):
-        request = {'op': 'basic-refresh-failure', 'source': str(release)}
+        request = {'op': 'basic', 'source': str(release), 'fail_refresh': True}
         return pty_run([sys.executable, '-I', '-c', HARNESS, str(ROOT), json.dumps(request)],
                        self.env, self.workspace, answers)
 
@@ -247,6 +259,67 @@ class SetupWrapperTests(unittest.TestCase):
         for line in ('network: provider', 'auth: gemini', 'protected profile: gemini-api'):
             self.assertIn(line, output)
         self.assertNotIn('Authentication method', output)
+
+    def test_podman_machine_basic_setup_restores_gemini_preferences_and_keeps_them_on_failed_smoke(self):
+        installation = self.home / '.local/lib' / PROFILE.name
+        project = self.workspace / 'worktree'
+        project.mkdir()
+        host_root = self.base / 'sandboxes'
+        wrapper_data = host_root / PROFILE.name
+        host_root.mkdir(mode=0o700)
+        wrapper_data.mkdir(mode=0o700)
+        preferences = wrapper_data / 'preferences.json'
+        preferences.write_text(json.dumps({
+            'schema_version': 1, 'wrapper': PROFILE.name, 'network': 'provider', 'auth': 'gemini',
+            'state_mode': 'isolated', 'yolo': False, 'worktree': True, 'trust_ca': False,
+            'memory_limit': '8g', 'cpu_limit': '3', 'pids_limit': '1024', 'run_timeout': '30',
+        }))
+        preferences.chmod(0o600)
+        bundle = self.base / 'guest-ca.crt'
+        bundle.write_text('synthetic guest CA bundle')
+        env = self.env | {'WRAPPER_HOST_SANDBOX_DIR': str(host_root), 'WRAPPER_HOST_CA_TRUST': '1'}
+        questions = self.BASIC_QUESTIONS[:-1]
+        command = [sys.executable, '-I', '-c', HARNESS, str(ROOT)]
+        request = {'op': 'basic', 'ca_bundle': str(bundle)}
+
+        code, output = pty_run(command + [json.dumps(request)], env, project,
+                               [(self.PROVIDER_NOTICE, 'yes'), *questions])
+        self.assertEqual(code, 0, output)
+        for line in ('Loaded portable wrapper preferences', 'protected profile: gemini-api',
+                     'Host CA trust (from Podman Machine setup): enabled.',
+                     'enforced agent budgets: cpu, memory, pids', 'Sandbox: ready'):
+            self.assertIn(line, output)
+        for prompt in ('Authentication method', 'Trust a host CA bundle?', 'CA bundle file'):
+            self.assertNotIn(prompt, output)
+        current = (installation / 'current').resolve(strict=True)
+        setup_json = current / 'setup.json'
+        settings = setup_json.read_bytes()
+        value = json.loads(settings)
+        self.assertEqual((value['network'], value['auth']), ('provider', 'gemini'))
+        self.assertEqual(value['state_dir'], str(wrapper_data / 'state'))
+        self.assertTrue(value['worktree'])
+        self.assertTrue(value['yolo'])
+        self.assertEqual(value['run_timeout'], '30')
+        self.assertEqual((value['memory_limit'], value['cpu_limit'], value['pids_limit']), ('4g', '2', '512'))
+        self.assertEqual((value['trust_ca'], value['ca_bundle']), (True, str(bundle)))
+        saved = preferences.read_bytes()
+        self.assertEqual(json.loads(saved)['auth'], 'gemini')
+        self.assertNotIn('ca_bundle', json.loads(saved))
+        releases = set(current.parent.iterdir())
+        record = installation / 'network-acknowledgements.json'
+        self.assertEqual(json.loads(record.read_text()), ['provider'])
+
+        changed_budgets = [('Agent memory limit', '6g'), ('Agent CPU limit', '1'), ('Agent process limit', '256')]
+        code, output = pty_run(command + [json.dumps(request | {'fail_smoke': True})],
+                               env, project, changed_budgets)
+        self.assertEqual(code, 1, output)
+        for line in ('memory_limit: 6g', 'cpu_limit: 1', 'pids_limit: 256', 'synthetic candidate smoke failure'):
+            self.assertIn(line, output)
+        self.assertNotIn(self.PROVIDER_NOTICE, output)
+        self.assertEqual((installation / 'current').resolve(strict=True), current)
+        self.assertEqual(set(current.parent.iterdir()), releases)
+        self.assertEqual(setup_json.read_bytes(), settings)
+        self.assertEqual(preferences.read_bytes(), saved)
 
     def test_basic_account_sign_in_is_named_without_a_prompt(self):
         # Antigravity's account method has no login command: sign-in happens in interactive agy.
