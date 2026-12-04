@@ -20,10 +20,12 @@ try:
 except ValueError as error:
     print('sandbox-egress: setup incomplete: ' + str(error), file=sys.stderr)
     sys.exit(1)
-from common import (BUDGETS, IMAGE_ID, MANIFEST, PROFILE, SetupError, absolute, container_accessible, defaults,
-                    endpoint_url, installation_directory, label_for_containers, load, overlap, prepare_state, private,
-                    protect_mounts, read_preferences, runtime_environment, save, saved_delegation, source_identity,
-                    trusted, validate, writable_mounts)
+from common import (BUDGETS, IMAGE_ID, MANIFEST, PROFILE, SetupError, absolute, allowed_host_sandbox_mount,
+                    container_accessible, default_config_dir, default_state_dir, defaults, endpoint_url,
+                    host_preferences_path, host_sandbox_dir, installation_directory, label_for_containers, load,
+                    load_host_preferences, overlap, prepare_state, private, protect_mounts, read_preferences,
+                    runtime_environment, same_or_inside, save, save_host_preferences, saved_delegation,
+                    source_identity, trusted, validate, writable_mounts)
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -202,6 +204,25 @@ def machine_path_label(label):
     return label
 
 
+def seed_from_host_preferences(base):
+    """On a fresh machine without guest setup.json, seed defaults from host preferences.json."""
+    host_prefs = load_host_preferences()
+    if host_prefs is None:
+        return base
+    seeded = dict(base)
+    for key in ('network', 'auth', 'yolo', 'worktree', 'trust_ca', *BUDGETS):
+        seeded[key] = host_prefs[key]
+    if host_prefs['state_mode'] == 'isolated':
+        seeded['state_dir'] = str(default_state_dir())
+        seeded['config_dir'] = ''
+    else:
+        seeded['state_dir'] = ''
+        seeded['config_dir'] = str(default_config_dir())
+    print('Loaded portable wrapper preferences from ' + str(host_preferences_path())
+          + ' (credentials are not auto-imported).')
+    return seeded
+
+
 def questionnaire(*, advanced=True):
     print(NAME + ' sandbox setup — no host packages will be installed. Ctrl+C cancels.')
     print('Podman must already be installed. Setup uses host Python 3 and GNU coreutils.')
@@ -223,7 +244,7 @@ def questionnaire(*, advanced=True):
     else:
         root = Path(installation)
     old = current_release(root)
-    previous = load(old / 'setup.json', migrate=True) if old else defaults(root)
+    previous = load(old / 'setup.json', migrate=True) if old else seed_from_host_preferences(defaults(root))
     if old and saved_delegation(read_preferences(old / 'setup.json')):
         print('The saved host Podman delegation was removed and will not be kept. Sessions get a private '
               'container engine when the toolchain library holds images (--container-toolchain add).')
@@ -257,11 +278,13 @@ def questionnaire(*, advanced=True):
     state = ask('State mode', 'isolated' if value['state_dir'] else 'shared', ('shared', 'isolated'))
     value['state_dir'] = value['config_dir'] = ''
     if state == 'isolated':
-        value['state_dir'] = path_question(machine_path_label('Private isolated state directory'), previous['state_dir'] or str(Path.home() / '.local/share' / PROFILE.name / 'home'))
+        value['state_dir'] = path_question(machine_path_label('Private isolated state directory'),
+                                           previous['state_dir'] or str(default_state_dir()))
         if os.environ.get(PROFILE.config_dir_env) and not yes('A nonempty ' + PROFILE.config_dir_env + ' conflicts with isolation. Continue with isolated setup choices (unset it before normal launch)?'):
             raise SetupError('Choose shared state or unset ' + PROFILE.config_dir_env + ' and rerun setup.')
     else:
-        selected = path_question(machine_path_label('Shared ' + NAME + ' configuration directory'), previous['config_dir'] or str(Path.home() / PROFILE.config_home))
+        selected = path_question(machine_path_label('Shared ' + NAME + ' configuration directory'),
+                                 previous['config_dir'] or str(default_config_dir()))
         value['config_dir'] = selected
     if value['network'] == 'offline':
         value['auth'] = 'none'
@@ -306,7 +329,7 @@ def basic_questionnaire(value, root):
     if not value['endpoint']:
         unavailable_basic_service()
     if not value['state_dir'] and not value['config_dir']:
-        value['config_dir'] = str(Path.home() / PROFILE.config_home)
+        value['config_dir'] = str(default_config_dir())
     if value['state_dir'] and os.environ.get(PROFILE.config_dir_env):
         raise SetupError('Unset ' + PROFILE.config_dir_env + ' before using the saved isolated state, '
                          'or choose shared state in --container-advanced-setup.')
@@ -317,9 +340,21 @@ def basic_questionnaire(value, root):
     return value
 
 
+SYSTEM_CA_BUNDLES = ('/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt')
+
+
+def system_ca_bundle():
+    for candidate in SYSTEM_CA_BUNDLES:
+        path = Path(candidate)
+        if path.is_file() and os.access(path, os.R_OK):
+            return candidate
+    return SYSTEM_CA_BUNDLES[0]
+
+
 def resource_and_ca_questions(value, *, advanced):
     print('Agent containers always run with memory, CPU and process budgets; they do not limit workspace or state storage.')
-    print('Managed launches use these values unless the corresponding variable is exported; restricted changes require requalification.')
+    print('Managed launches use these values unless overridden by an exported variable.')
+    print('A restricted managed launch qualifies its effective settings when needed.')
     for name, label in BUDGET_QUESTIONS if advanced else BUDGET_QUESTIONS[:-1]:
         suffix = BUDGETS[name]
         default = value[name] if advanced else agent_budgets.DEFAULTS[suffix]
@@ -330,14 +365,27 @@ def resource_and_ca_questions(value, *, advanced):
             except agent_budgets.BudgetError:
                 print('Invalid value: use ' + agent_budgets.FORMATS[suffix] + '.')
     print('Host CA trust mounts only one read-only CA bundle and changes TLS trust.')
-    value['trust_ca'] = yes('Trust a host CA bundle?', advanced and value['trust_ca'])
+    host_ca = os.environ.get('WRAPPER_HOST_CA_TRUST', '')
+    if host_ca and host_ca not in ('0', '1'):
+        raise SetupError('Invalid WRAPPER_HOST_CA_TRUST value; expected 0 or 1.')
     previous_bundle = value['ca_bundle']
     value['ca_bundle'] = ''
+    if host_ca:
+        value['trust_ca'] = host_ca == '1'
+        print('Host CA trust (from Podman Machine setup): ' + ('enabled' if value['trust_ca'] else 'disabled') + '.')
+        if value['trust_ca']:
+            detected = system_ca_bundle()
+            if advanced:
+                value['ca_bundle'] = path_question(machine_path_label('CA bundle file'), previous_bundle or detected)
+            else:
+                value['ca_bundle'] = detected
+        return
+    value['trust_ca'] = yes('Trust a host CA bundle?', advanced and value['trust_ca'])
     if value['trust_ca']:
-        default_ca = '/etc/ssl/certs/ca-certificates.crt'
+        default_ca = SYSTEM_CA_BUNDLES[0]
         if advanced:
             default_ca = previous_bundle or next(
-                (path for path in (default_ca, '/etc/pki/tls/certs/ca-bundle.crt') if Path(path).is_file()), '')
+                (path for path in SYSTEM_CA_BUNDLES if Path(path).is_file()), '')
         value['ca_bundle'] = path_question(machine_path_label('CA bundle file'), default_ca)
 
 
@@ -569,10 +617,24 @@ def planned_paths(value):
     protect_mounts(value, env)
     if os.environ.get('WRAPPER_MACOS_INSTALLATION'):
         sys.path.insert(0, str(SOURCE / 'launcher/macos'))
-        from guest import native_path
+        from guest import SHARES, mount_at, native_path
+        host_root = host_sandbox_dir()
         try:
-            for path in (root, value['command'], value['runtime_dir'], value['ca_bundle'], *writable_mounts(env)[1:]):
+            for path in (root, value['command'], value['runtime_dir'], value['ca_bundle']):
                 if path:
+                    native_path(path)
+            for index, path in enumerate(writable_mounts(env)[1:]):
+                if not path:
+                    continue
+                if host_root is not None and same_or_inside(Path(path).resolve(), host_root.resolve()):
+                    is_shared_dir = (not value['state_dir']) and (index > 0)
+                    if not allowed_host_sandbox_mount(path, host_root, is_shared_dir=is_shared_dir):
+                        raise SetupError('State path overlaps protected host sandbox control or sibling paths: ' + str(path))
+                    trusted(path, missing=True)
+                    mounted = mount_at(path)
+                    if mounted['fstype'] not in SHARES or 'rw' not in mounted['options'].split(','):
+                        raise SetupError('Host-backed state path must reside on a writable shared Podman Machine mount: ' + str(path))
+                else:
                     native_path(path)
         except ValueError as error:
             raise SetupError(str(error)) from None
@@ -1121,6 +1183,59 @@ def reverify_toolchains(value, release):
               '--container-toolchain verify ' + name + ' succeeds')
 
 
+def run_toolchain_restore(release, env):
+    """Run --container-toolchain restore using the activated release."""
+    command = [sys.executable, '-I', str(release / 'setup/toolchains.py'), 'restore']
+    try:
+        return subprocess.run(command, env=env, timeout=None)
+    except OSError as error:
+        print('Toolchain restore failed: ' + str(error))
+        return subprocess.CompletedProcess(command, 1)
+
+
+def offer_toolchain_restore(value, release):
+    """Offer to restore host-saved toolchain recipes missing from the guest library.
+
+    Declining or encountering a failure never fails or rolls back the activated release.
+    """
+    env = runtime_environment(value, release, overrides=False)
+    try:
+        saved = toolchains.load_saved_recipes(env)
+    except (SetupError, OSError, ValueError) as error:
+        print('Saved toolchain recipes could not be inspected: ' + str(error))
+        return
+    if not saved:
+        return
+    try:
+        library = toolchains.library_path(env)
+        already = toolchains.installed(library) if library.is_dir() else {}
+    except (SetupError, OSError, ValueError) as error:
+        print('Toolchain library could not be inspected for restore: ' + str(error))
+        return
+    missing = sorted(item for item in saved if item not in already)
+    if not missing:
+        return
+    command = (PROFILE.name + '.ps1') if windows_entry() else shlex.quote(macos_command() or value['command'])
+    retry_cmd = command + ' --container-toolchain restore'
+    print('Saved toolchain recipes found on host (not yet installed in this machine): ' + ', '.join(missing))
+    try:
+        accepted = yes('Restore saved toolchains now?', True)
+    except (KeyboardInterrupt, EOFError):
+        print('Skipped toolchain restore. Run ' + retry_cmd + ' anytime.')
+        return
+    if not accepted:
+        print('Skipped toolchain restore. Run ' + retry_cmd + ' anytime.')
+        return
+    try:
+        result = run_toolchain_restore(release, env)
+    except KeyboardInterrupt:
+        print('\nToolchain restore interrupted; the installed sandbox is still ready. Run ' + retry_cmd + ' to finish.')
+        return
+    if result.returncode != 0:
+        print('One or more saved toolchains failed to restore; the installed sandbox is still ready. Retry with: '
+              + retry_cmd)
+
+
 def windows_entry():
     # The Windows entry (launcher/windows/core.ps1) starts setup with this exact
     # value and prints the next step itself.
@@ -1284,9 +1399,13 @@ def main(*, advanced=True):
                 activated = True
             finally:
                 signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
+            host_prefs = save_host_preferences(value)
+            if host_prefs is not None:
+                changes.append('Saved portable wrapper preferences: ' + str(host_prefs))
         # Only now: a failed earlier step keeps the old release, whose base the
         # library must still record.
         reverify_toolchains(value, candidate)
+        offer_toolchain_restore(value, candidate)
         print('Sandbox: ready')
         status = authenticate(value, candidate, offer_login=advanced)
         print('Authentication: ' + status)

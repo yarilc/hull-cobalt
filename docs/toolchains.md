@@ -3,7 +3,7 @@
 
 `antigravity-container` mounts a host-managed toolchain library read-only (`nosuid,nodev`) at `/toolchains` in every session, shared across all wrappers. Toolchains add compilers, runtimes, or container images without rebuilding the runtime image, opening the network, or granting host Podman access.
 
-- **Location:** `${XDG_DATA_HOME:-~/.local/share}/sandbox-toolchains` (override with `ANTIGRAVITY_CONTAINER_TOOLCHAINS_DIR`). Must stay outside workspaces, state directories, and installations.
+- **Location:** `${XDG_DATA_HOME:-~/.local/share}/sandbox-toolchains` (override with `ANTIGRAVITY_CONTAINER_TOOLCHAINS_DIR`). Must stay outside workspaces, state directories, and installations. On macOS and Windows Podman Machine hosts, extracted binaries and the `.images/` OCI store stay on this fast native Linux storage inside the machine, while normalized recipe JSON snapshots are automatically persisted on the host under `${HOME}/.config/sandboxes/shared/toolchains/` (`~/.config/sandboxes/shared/toolchains/` on macOS, `%USERPROFILE%\.config\sandboxes\shared\toolchains\` on Windows) so toolchains can be restored after machine recreation.
 - **Disable for one launch:** `ANTIGRAVITY_CONTAINER_TOOLCHAINS=0`.
 - **Live updates:** toolchains added or removed on the host appear in running sessions without restarting (the first image toolchain requires a new session so a session container engine starts).
 
@@ -16,7 +16,10 @@ antigravity-container --container-toolchain add ~/recipes/x.json   # install or 
 antigravity-container --container-toolchain list                   # show installed toolchains
 antigravity-container --container-toolchain remove java21          # remove a toolchain
 antigravity-container --container-toolchain verify [java21]        # re-check against current runtime image
+antigravity-container --container-toolchain restore [java21]       # rebuild missing toolchains from host-saved recipes
 ```
+
+- **Host recipe snapshots & restore:** when running through the macOS or Windows Podman Machine entry, successful `add` saves a normalized schema-2 recipe to `${HOME}/.config/sandboxes/shared/toolchains/<name>.json` and `remove` deletes it. After recreating the machine, `--container-setup` offers interactively to restore missing saved toolchains, or you can run `--container-toolchain restore [<name>]` anytime (dependencies in `requires` are installed in topological order; recipes pointing at deleted local archives are reported individually without blocking unrelated recipes).
 
 - **Outside-workspace rule:** keep recipe JSON files outside project directories (for example in `~/recipes` or a standalone toolchain repository). `add` refuses any recipe inside the current directory (its parent when worktree scope is saved) or state directories before fetching anything. Local archives pinned by SHA-256 inside a recipe are not subject to this restriction.
 - **Fetching & verification:** `add` prints each digest-pinned image or HTTPS archive URL before fetching and requires no `ANTIGRAVITY_CONTAINER_MAINTENANCE=1` (because every source is pinned by digest or SHA-256 and `add` never builds images). Archive downloads allow HTTPS only (including redirects), honor host CA trust when enabled, verify SHA-256 before extraction, reject path traversal / absolute paths / device nodes / escaping links, clear setuid/setgid bits, and reject overlapping files across sources.

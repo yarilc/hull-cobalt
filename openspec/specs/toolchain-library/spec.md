@@ -72,7 +72,7 @@ A toolchain SHALL be described by a recipe with a name, a version, file sources,
 - **THEN** `add` installs it as a toolchain without a toolchain root, `PATH` entries or environment
 
 ### Requirement: Toolchain command on the host
-`--container-toolchain` SHALL be used alone with `add <recipe.json>`, `list`, `remove <name>` or `verify [<name>]` on the host without starting an agent session. `add` SHALL treat its argument as a recipe file path, pull missing digest-pinned images, download archive URLs without maintenance consent, copy local images from the host engine, print each fetched or copied source, and never build an image. Changes SHALL be locked and atomic.
+`--container-toolchain` SHALL be used alone with `add <recipe.json>`, `list`, `remove <name>`, `verify [<name>]` or `restore [<name>]` on the host without starting an agent session. `add` SHALL treat its argument as a recipe file path, pull missing digest-pinned images, download archive URLs without maintenance consent, copy local images from the host engine, print each fetched or copied source, and never build an image. Changes SHALL be locked and atomic.
 
 #### Scenario: Pull without maintenance
 - **WHEN** `add` needs to pull a digest-pinned image and `ANTIGRAVITY_CONTAINER_MAINTENANCE` is unset
@@ -385,11 +385,11 @@ When the toolchain command runs from the Windows entry, `add` SHALL translate a 
 - **THEN** `add` fails naming network paths as unsupported, and the library is unchanged
 
 ### Requirement: Windows library location is documented
-Documentation SHALL state that on Windows the toolchain library lives inside the Podman machine's distribution, is shared by the wrappers that run in that machine, and is lost when the machine is recreated, after which the operator adds the toolchains again.
+Documentation SHALL state that on Windows and macOS extracted toolchain binaries and the toolchain OCI image store live inside the Podman machine's native Linux storage (shared by all wrappers in that machine), while validated recipe JSON snapshots persist on the host under `${HOME}/.config/sandboxes/shared/toolchains/` (`%USERPROFILE%\.config\sandboxes\shared\toolchains\` on Windows) so toolchains can be restored after machine recreation via `--container-toolchain restore` or the post-setup prompt.
 
 #### Scenario: Operator reads the Windows documentation
-- **WHEN** an operator reads `docs/windows.md` (linked from `README.md`)
-- **THEN** it states where the library lives and that recreating the machine removes it
+- **WHEN** an operator reads `docs/windows.md` or `docs/toolchains.md` (linked from `README.md`)
+- **THEN** it states that extracted toolchains and their OCI image store live on native Linux storage inside the machine, while recipe snapshots persist under `%USERPROFILE%\.config\sandboxes\shared\toolchains\` and can be restored after machine recreation with `--container-toolchain restore` or the post-setup prompt
 
 ### Requirement: Recipes can name dependency mirror profiles
 Schema 2 recipes SHALL accept an optional bounded `registries` array of profile names, including for image-only toolchains. The library SHALL expose the names as optional index metadata, and `--container-toolchain add` SHALL print declared `registries` and `notes` to the operator after installation. An absent declaration SHALL be treated as empty. A recipe SHALL have no authority to define an upstream or select the network mode.
@@ -441,3 +441,31 @@ On engines with SELinux enabled, `--container-toolchain add` SHALL give a newly 
 #### Scenario: Engine without SELinux skips library labeling
 - **WHEN** the engine reports SELinux disabled
 - **THEN** `add` and `verify` query or change no SELinux labels and behave as before
+
+### Requirement: Host-persisted toolchain recipes and restore
+When a host sandbox data directory is active, `--container-toolchain add` SHALL atomically save a normalized schema-2 recipe JSON to `<host_root>/shared/toolchains/<name>.json` after publication, and `remove` SHALL delete it. `--container-toolchain restore [<name>]` SHALL install missing saved recipes in topological dependency order through the verified `add` pipeline without modifying already-installed toolchains.
+
+#### Scenario: Recipe snapshot saved on add and removed on remove
+- **WHEN** the operator runs `--container-toolchain add` through the macOS or Windows entry and installation succeeds
+- **THEN** a normalized regular non-symlink recipe file is written atomically to `<host_root>/shared/toolchains/<name>.json`
+- **AND** a later `--container-toolchain remove <name>` deletes `<host_root>/shared/toolchains/<name>.json`
+
+#### Scenario: Failed add leaves host recipe store unchanged
+- **WHEN** `--container-toolchain add` fails validation, checksum verification, or the runtime image check
+- **THEN** no recipe file is written or overwritten under `<host_root>/shared/toolchains/`
+
+#### Scenario: Restore all saved recipes in dependency order
+- **WHEN** the Podman Machine is recreated so the guest library is empty, `<host_root>/shared/toolchains/` contains recipes where toolchain `b` requires `a`, and the operator runs `--container-toolchain restore`
+- **THEN** `restore` installs `a` before `b` through the verified `add` pipeline, reports each result, and skips any toolchain already installed in the guest library
+
+#### Scenario: Restore a single named recipe with its required dependency
+- **WHEN** the operator runs `--container-toolchain restore b` where `b` requires `a`, neither is installed, and both recipes exist in `<host_root>/shared/toolchains/`
+- **THEN** `restore` installs `a` first and then `b` without installing unrelated saved recipes
+
+#### Scenario: Missing local archive during restore
+- **WHEN** a saved recipe references a local archive file that no longer exists on disk and the operator runs `--container-toolchain restore`
+- **THEN** `restore` reports the missing local archive for that toolchain, continues restoring unrelated independent saved recipes, leaves failed recipes uncorrupted, and exits non-zero
+
+#### Scenario: Untrusted or malformed saved recipe rejected
+- **WHEN** a file under `<host_root>/shared/toolchains/` is a symlink, has a filename mismatching its `name`, or fails recipe schema validation
+- **THEN** `restore` fails naming the offending recipe before fetching or executing any sources

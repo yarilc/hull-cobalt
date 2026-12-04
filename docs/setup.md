@@ -1,17 +1,17 @@
 # Interactive sandbox setup
 
 The durable contract is [container-setup](../openspec/specs/container-setup/spec.md).
-It is copied unchanged from `sandbox-container` at tag `sandbox-ref-55`
-(`setup/`); Antigravity values come from `agent/profile.json`. The archived change
+The shared setup code (`setup/`) comes from `sandbox-container` at tag
+`sandbox-ref-56`. Antigravity values come from `agent/profile.json`. The archived change
 `openspec/changes/archive/<date>-add-container-setup/` retains the design, tasks
 and delta specifications.
 
 Rerun `--container-setup` after upgrading: basic setup refreshes the matching
 runtime, proxy, guard and session engine and renews qualification without a
 separate question. `--container-advanced-setup` reviews every choice and asks
-before refreshing. The Windows entry runs both setup commands inside the Podman
-machine. The operator
-manages file and image toolchains on the host with `--container-toolchain`.
+before refreshing. The macOS and Windows entries run both setup commands
+inside the dedicated Podman Machine. The operator manages file and image
+toolchains with `--container-toolchain`.
 Setup re-verifies installed toolchains
 whose recorded base differs from the prepared runtime image. A failed
 recheck is reported and leaves that toolchain's default environment disabled.
@@ -19,9 +19,10 @@ See [Toolchains](toolchains.md).
 
 Setup is the mandatory first step for new users. Run
 `bash ./antigravity-container.sh --container-setup` from a reviewed checkout,
-as the non-root Linux/WSL user who will use the sandbox. Podman and its rootless
-dependencies must already be installed. Host Python 3, Bash and GNU coreutils
-are also required. `--container-advanced-setup` has the same requirements.
+as the non-root Linux/WSL user who will use the sandbox, or use the
+[macOS and Windows setup commands](#macos-and-windows-with-podman-machine).
+The Linux environment needs rootless Podman, Python 3, Bash and GNU coreutils.
+`--container-advanced-setup` has the same requirements.
 Both setup commands need terminal stdin/stdout; redirected answers and
 combinations with the other setup command, launch flags or `agy` arguments are
 rejected. Help is always available through `--container-help` without loading
@@ -41,8 +42,10 @@ default.
 | CA bundle file, if trust is enabled | `/etc/ssl/certs/ca-certificates.crt` |
 
 The resource and CA defaults are the same on every run. On Windows and macOS,
-the CA file must be readable inside the Linux Podman Machine, and the prompt
-says so. Setup checks that the file is readable before it prepares images.
+the entry asks about importing host CAs before guest setup. Basic setup reuses
+that answer and selects the imported Linux bundle automatically when enabled.
+Advanced setup can select a custom bundle readable inside the Podman Machine.
+Setup checks the selected bundle before it prepares images.
 
 Basic setup makes the other choices for you:
 
@@ -54,8 +57,9 @@ Basic setup makes the other choices for you:
 - **Permission bypass:** on. Basic setup saves `ANTIGRAVITY_YOLO=1`, which adds
   `agy --dangerously-skip-permissions` to every managed `agy` launch. To keep
   `agy`'s approvals, use `--container-advanced-setup` and answer no.
-- **State:** on a fresh installation, the shared host `~/.gemini`; on rerun,
-  the saved shared or isolated state.
+- **State:** on a fresh installation, shared configuration from `~/.gemini`
+  on native Linux or the verified host sandbox root on macOS and Windows.
+  A rerun uses the saved shared or isolated choice.
 - **Other settings:** the current workspace only on a fresh installation, then
   the saved worktree scope, installation, command and runtime paths and session
   lifetime (`0` on a fresh installation).
@@ -77,14 +81,14 @@ Windows and macOS the path prompts say which paths are inside the Linux machine.
 First-run advanced setup defaults to provider mode with the `account` method,
 shared state, permission bypass off, current workspace only and CA trust off.
 
-The advanced state question follows the reference. `shared` (the first-run default)
-mounts the host `~/.gemini` (or the directory you select) below an ephemeral
-home: only `.gemini` persists, and `agy` files under `~/.config/antigravity`
-(plugin secrets, user scope) last only for the session. Other tools that use
-`~/.gemini`, such as Gemini CLI, share their files with the sandbox. **If you
-also use Gemini CLI, choose `isolated`**; its default directory is
-`~/.local/share/antigravity-container/home`. Direct launches with
-`ANTIGRAVITY_CONTAINER_STATE_DIR` unset or empty use the shared `~/.gemini`.
+The shared mode mounts the selected configuration at
+`/antigravity-home/.gemini` below an ephemeral home. Files under
+`~/.config/antigravity` inside the container last only for the session.
+Native Linux defaults to `~/.gemini`, which also shares files with Gemini
+CLI if it uses that directory. Use `ANTIGRAVITY_CONTAINER_CONFIG_DIR` to
+choose another shared directory or select isolated state for a separate home.
+Native Linux proposes `~/.local/share/antigravity-container/home` for isolated
+state. Desktop paths are listed in [macOS and Windows setup](#macos-and-windows-with-podman-machine).
 
 The advanced permission-bypass question saves `ANTIGRAVITY_YOLO=0` or `1`; `1` adds
 `agy --dangerously-skip-permissions` to every managed `agy` launch. It proposes
@@ -114,7 +118,7 @@ checks whether a usable systemd user manager
 
 In a Podman machine distribution on WSL both checks succeed only inside the
 PID and mount namespaces of the machine's systemd, where the Windows entry runs
-setup ([Windows with Podman machine](#windows-with-podman-machine)). In a plain
+setup ([Windows setup and install](#windows-setup-and-install)). In a plain
 `wsl.exe` shell of that distribution neither succeeds. When neither check
 succeeds, advanced setup offers only unrestricted networking:
 
@@ -145,9 +149,10 @@ supplied by the managed launcher as `ANTIGRAVITY_CONTAINER_MEMORY_LIMIT`,
 `ANTIGRAVITY_CONTAINER_RUN_TIMEOUT` unless those are exported. Smoke and
 qualification use the saved values. To change a budget, rerun setup. Basic
 setup proposes `4g`, `2` and `512` again on every run, so enter a custom value
-again or use `--container-advanced-setup`, which proposes the saved values; an
-exported different value makes restricted launches stop until
-`--container-qualify` is run with the same environment. Preferences saved by an
+again or use `--container-advanced-setup`, which proposes the saved values.
+An exported value overrides the saved value for that invocation. A managed
+restricted launch qualifies the effective settings when it needs fresh
+evidence. Preferences saved by an
 earlier release without budgets are read with the default budgets proposed.
 Setup accepts schema 1 and 2 preferences and removes saved host Podman
 delegation and its socket override on rerun. A managed launch with active
@@ -159,8 +164,8 @@ launches refuse sensitive workspace roots such as `/`, your home, system
 directories and WSL drive roots unless exact
 `ANTIGRAVITY_CONTAINER_ALLOW_UNSAFE_WORKSPACE=1` is set.
 
-Operators can still invoke a manually prepared wrapper with explicit `offline`,
-`provider` or `unrestricted` mode. All existing prerequisites, protected paths,
+Operators can invoke a manually prepared wrapper with explicit `offline`,
+`mirror`, `provider` or `unrestricted` mode. All prerequisites, protected paths,
 qualification and authority checks apply. Image maintenance additionally
 requires exact `ANTIGRAVITY_CONTAINER_MAINTENANCE=1`; that consent alone does not select
 a mode. Help and standalone setup/qualification retain their own dispatch checks.
@@ -280,10 +285,12 @@ Only a complete passing result is published atomically under the release's
 private `qualification/` directory. A failed or interrupted candidate keeps the
 previous release selected. Authentication remains a separate status.
 
-Existing managed installations must rerun setup. Manually prepared installations
-can invoke `--container-qualify` alone with their existing explicit environment
-configuration; this command never starts an ordinary `agy` session or grants
-maintenance. Help and unrestricted launches do not require a report.
+Rerun setup to install the updated managed launcher and its assets. After
+installation, managed restricted launches run the fixed gate when the current
+boot or effective inputs need a new report. Launch waits for the gate to pass.
+Use standalone `--container-qualify` with the same mode and environment for
+manual installations or diagnostics. Help and unrestricted launches do not
+require a report.
 
 For the provider idle-channel fix, rerun `--container-setup` from the updated
 reviewed checkout, which refreshes the images, or approve maintenance and image
@@ -298,7 +305,7 @@ verifies reuse after a real 305-second pause without authentication. Rollback
 uses the retained last-working release and its normal qualification checks;
 the previous receiver still has the five-minute inactivity defect.
 
-`sandbox-ref-55` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
+`sandbox-ref-56` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
 Refresh the images and guard together using the new checkout's setup and let
 setup renew qualification before activation.
 
@@ -375,7 +382,8 @@ The host command `--container-mirror` accepts `list`,
 Verification probes the configured repositories with their trusted HTTPS
 and address policies and reports each upstream's result. The private library
 is shared across wrappers at `${XDG_DATA_HOME:-$HOME/.local/share}/sandbox-mirrors`
-on native Linux storage, including inside a Podman machine. Register a reviewed
+on native Linux or under `shared/mirrors` in the verified desktop host sandbox
+root. Register a reviewed
 profile file from the relevant [standalone toolchain repository](toolchains.md#standalone-toolchain-repositories)
 or supply a profile matching your repositories and trust policy. Verify it with
 `--container-mirror verify <name>`. `--container-toolchain add` prints each
@@ -477,8 +485,9 @@ Default paths:
 - Egress state: `$HOME/.local/state/antigravity-egress`.
 - Optional fresh isolated home: `$HOME/.local/share/antigravity-container/home`.
 
-Source may be on a Windows mount; installation, private state and executable
-guard output need permission-enforcing native storage with protected ancestors.
+Source may be on a Windows mount. Installation and executable guard output
+need permission-enforcing native storage with protected ancestors. On the
+desktop, default application state uses the verified host sandbox root.
 Setup copies an explicit input manifest, never a whole checkout or credentials.
 Every manifest input must have LF line endings. Bash cannot run a script with
 CRLF line endings. Setup refuses an input that contains a carriage return,
@@ -587,127 +596,68 @@ If rolling back across a command-path or dispatcher-protocol change, restore
 the matching command/configuration as well; changing only `current` does not
 recreate a retired command or adapt an older launch helper's interface.
 
-## Windows with Podman machine
+## macOS and Windows with Podman Machine
 
-On Windows, setup runs from the checkout through the PowerShell entry, in an
-interactive window. Use basic setup for routine installation, or advanced setup
-to review every choice:
+The desktop launchers use the dedicated rootless `sandboxes` Podman Machine
+by default. Setup creates it if missing. The first wrapper starts the stopped
+machine, concurrent wrappers share it, and the last session stops it. If
+another Podman Machine is running, stop it before using the dedicated one.
 
-```powershell
-.\antigravity-container.ps1 --container-setup
-.\antigravity-container.ps1 --container-advanced-setup
-```
+| Host | Setup command from the checkout | Host sandbox data root |
+| --- | --- | --- |
+| macOS | `./antigravity-container.sh --container-setup` | `~/.config/sandboxes` |
+| Windows | `.\antigravity-container.ps1 --container-setup` | `%USERPROFILE%\.config\sandboxes` |
 
-The entry first checks these things, and stops with status 1 when one fails:
+Shared mode mounts `antigravity-container/config/` under that root at
+`/antigravity-home/.gemini`. Isolated mode defaults to
+`antigravity-container/state/` and mounts it at `/antigravity-home`.
+macOS shares the data through `virtiofs` at the same path. Windows verifies
+the user-only NTFS ACL and path before mapping the directory through `drvfs`.
 
-- `antigravity-container.sh`, `launcher/core.sh`, `agent/launcher.sh` and
-  `launcher/windows/enter.sh` have LF line endings; the message names the
-  first file with CRLF and the command above;
-- the WSL distribution is registered: `podman-machine-default`, or
-  `ANTIGRAVITY_CONTAINER_WSL_DISTRO`;
-- the distribution is running: start the machine with Podman Desktop or
-  `podman machine start`. The entry never starts it with `wsl.exe`;
-- the user's runtime directory `/run/user/<uid>` exists and is writable in the
-  distribution. Podman creates it when it starts the machine. A distribution
-  that `wsl.exe` alone started lacks it, and no `podman` command works there
-  (status 125). Run `wsl --terminate podman-machine-default`, then start the
-  machine with Podman.
+The root also holds `machine.json`, portable non-secret settings in
+`antigravity-container/preferences.json`, library profiles in
+`shared/mirrors/`, and saved toolchain recipes in `shared/toolchains/`.
+The protected release, qualification reports, images, extracted toolchains and
+toolchain OCI store live in the machine. After recreating it, rerun setup to
+prepare those assets and load the saved preferences. Setup offers to restore
+missing toolchains from the saved recipes after activation. To restore them
+later, use the managed command with `--container-toolchain restore`.
 
-It then runs the selected command, for example
-`bash antigravity-container.sh --container-setup`, inside that
-distribution as its user (`user`, or `ANTIGRAVITY_CONTAINER_WSL_USER`), starting in
-the checkout's drive mount, for example `/mnt/c/Work/antigravity-container`.
+On macOS, run the installed command from a project directory after setup.
+Use `ANTIGRAVITY_CONTAINER_MACOS_MACHINE` to select another machine.
+See the [macOS guide](macos.md) for Apple Silicon requirements, PATH setup,
+resources and volume sharing.
 
-Setup runs through the checkout's `launcher/windows/enter.sh`. The machine runs
-systemd, its user manager and the Podman service in PID and mount namespaces
-of their own; its login shells enter them with `/usr/local/bin/enterns`.
-The helper enters them the same way:
+### Windows setup and install
 
-- `sudo -n nsenter --target <systemd> --mount --pid`, then `sudo -n -u <user>`
-  back to the user;
-- the environment crosses `sudo` in a private file under `/run/user/<uid>`,
-  which the inner part reads and removes;
-- the working directory, the terminal and the exit status stay;
-- `XDG_RUNTIME_DIR` becomes `/run/user/<uid>`.
+Use an LF checkout on a Windows drive and run setup in an interactive
+PowerShell terminal. The Windows entry discovers the machine's WSL distribution
+and non-root user through Podman. Set `ANTIGRAVITY_CONTAINER_WINDOWS_MACHINE`
+to select another machine, `ANTIGRAVITY_CONTAINER_WSL_DISTRO` or
+`ANTIGRAVITY_CONTAINER_WSL_USER` for an explicit guest selection, and
+`ANTIGRAVITY_CONTAINER_WSL_INSTALLATION` for a custom native installation path.
+WSL manages VM resources and drives.
 
-The machine's user needs `sudo` without a password, which Podman machines
-provide; otherwise setup stops with status 1 and says so. Inside those
-namespaces setup and the machine's service share one rootless user namespace,
-and the service check and the user manager work as on Linux.
+Setup and launch run inside the machine's systemd namespaces with its rootless
+Podman service. If a distribution started through `wsl.exe` lacks its user
+runtime directory, terminate it with `wsl --terminate <distro>` and retry
+through the wrapper. The guest user needs passwordless `sudo` to enter those
+namespaces.
 
-No Windows variable is forwarded to setup, except `WRAPPER_WINDOWS_SETUP=1`.
-That marker makes setup leave out the Linux `PATH` guidance and the
-managed-command lines, and print that the Windows entry starts sessions; the
-entry then prints the exact command. The pending authentication steps are for
-PowerShell too:
+`.\antigravity-container.ps1 --container-install` copies the setup inputs and
+Windows scripts to `%LOCALAPPDATA%\Programs\antigravity-container`, adds that
+folder to the user `PATH`, and runs basic setup from that copy. The installed
+command also accepts `--container-advanced-setup`.
 
-- the `account` sign-in action, printed by basic setup or after a declined or
-  failed advanced sign-in, names `antigravity-container.ps1`, with no
-  arguments: sign in inside that interactive session;
-- the `gemini` method asks to set `$env:GEMINI_API_KEY = '...'` in PowerShell
-  before `antigravity-container.ps1`. The entry forwards that variable by name.
-  The key alone does not select the provider; see
-  [Antigravity authentication](../README.md#authentication-and-persistent-state) for
-  `modelProvider`.
+Start Antigravity from a Windows project directory. For the `account` method,
+choose Google sign-in in interactive `agy`, open the printed URL in a browser,
+and enter the code in the terminal. Advanced setup can offer to start that
+session. For the saved `gemini` method, set `$env:GEMINI_API_KEY` before
+launch and select the Gemini model provider as described in
+[Antigravity authentication](../README.md#authentication-and-persistent-state).
 
-Only advanced setup offers the interactive sign-in, which runs `agy` in the
-machine. After basic setup, including `--container-install`, start
-`antigravity-container.ps1` from a project directory instead. Either way, choose
-Google sign-in, open the printed URL in a Windows browser and enter the code in
-the PowerShell window; after the setup offer, exit `agy`. The tokens stay in the machine user's
-Antigravity state (`~/.gemini` in shared state mode), separate from Antigravity
-or Gemini CLI on Windows.
-
-`.\antigravity-container.ps1 --container-install` runs the same checks, copies
-the checkout's setup inputs and Windows scripts into
-`%LOCALAPPDATA%\Programs\antigravity-container`, adds that folder to the user
-`PATH`, and then runs basic setup from that copy. Later, `antigravity-container
---container-setup` and `antigravity-container --container-advanced-setup` also
-run from the installed copy, so the checkout can be deleted.
-
-Setup then works as on Linux:
-
-- the checkout on drvfs is only the source; the installation, the command and
-  the state go to the distribution's native storage, at the default paths
-  above;
-- setup finds the machine's own service at
-  `/run/user/<uid>/podman/podman.sock`. Basic setup selects provider with the
-  `account` method. Advanced setup offers provider, offline, mirror and
-  unrestricted networking, with provider and the `account` method as the
-  default (see [Choices and preparation](#choices-and-preparation));
-- basic setup resolves the machine paths itself. Advanced setup asks for them
-  and labels each as a path inside the Linux Podman Machine;
-- host CA trust proposes a bundle path inside the machine. On a network that
-  intercepts TLS, that bundle contains the interception CA only after
-  `podman machine set --import-native-ca` (Podman 6.0 or later), which fails
-  while the machine runs: stop it first. Podman then imports the CAs that
-  Windows trusts at every machine start and runs `update-ca-trust`. Run it
-  before setup, then answer yes to host CA trust and give the imported bundle
-  path inside the machine if it differs from the proposed path; otherwise
-  pulls, builds and sessions fail certificate verification. The
-  guide section
-  [Trusting a host CA on Windows](windows.md#trusting-a-host-ca-on-windows)
-  gives the commands;
-- the engine uses the `cgroupfs` manager: the memory and CPU budgets are not
-  enforced, and the process budget uses the process rlimit, as the launch
-  notices state;
-- the images are built by the machine's engine.
-
-After a successful setup the entry says to start sessions with
-`antigravity-container.ps1` from a project directory. A launch looks for the
-installation at `~/.local/lib/antigravity-container` in the distribution. When
-advanced setup installed it elsewhere, set `ANTIGRAVITY_CONTAINER_WSL_INSTALLATION`
-to that absolute path before running basic setup or launching. When the machine is recreated, the installation is gone, and a
-launch asks to rerun setup.
-
-On Windows, the operator's toolchain library stays in the machine. Use
-`--container-toolchain add` from PowerShell with a drive-letter recipe path.
-A local archive path in the recipe can also use a
-Windows drive letter. Setup leaves managed state and credentials unchanged
-when it migrates the obsolete delegation setting. See
-[Toolchains and mirrors on Windows](windows.md#toolchains--mirrors-on-windows).
-Manage mirror profiles from the same entry with `--container-mirror`.
-See the [mirror guide](mirrors.md).
+See the [Windows guide](windows.md) for host CA import, path and ACL
+diagnostics, and drive-letter paths for toolchain recipes and mirror profiles.
 
 ## Readiness and authentication
 

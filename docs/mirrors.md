@@ -7,7 +7,7 @@ In `mirror` mode (and alongside provider access in `provider` mode on agent wrap
 
 ### Managing mirror profiles
 
-Profiles are stored privately in `${XDG_DATA_HOME:-~/.local/share}/sandbox-mirrors`. Manage them on the host with `--container-mirror`:
+Profiles are stored privately in `${XDG_DATA_HOME:-~/.local/share}/sandbox-mirrors` on native Linux, or on the host in `${HOME}/.config/sandboxes/shared/mirrors/` (`~/.config/sandboxes/shared/mirrors/` on macOS, `%USERPROFILE%\.config\sandboxes\shared\mirrors\` on Windows) when running through the macOS or Windows Podman Machine entry so installed profiles survive machine recreation across all wrappers. Manage them on the host with `--container-mirror`:
 
 ```bash
 antigravity-container --container-mirror add ~/mirrors/npm.json   # validate and install a profile file
@@ -52,4 +52,4 @@ ANTIGRAVITY_CONTAINER_TRUST_HOST_CA=1 ANTIGRAVITY_CONTAINER_CA_BUNDLE=/path/to/c
 - When `ANTIGRAVITY_CONTAINER_CA_BUNDLE` is unset, the wrapper selects the first existing system bundle among `/etc/ssl/certs/ca-certificates.crt` (Debian/Ubuntu) and `/etc/pki/tls/certs/ca-bundle.crt` (Fedora/RHEL) and stops if missing.
 - **How it is mounted:** a private `0400` copy of the bundle is staged inside the session directory, removed on shutdown, and mounted read-only at `/antigravity-home/ca/bundle.pem` with `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, and `NODE_EXTRA_CA_CERTS` pointing to it. The image's base certificates stay intact and the host bundle file is never modified or relabeled.
 - **Image builds & toolchains:** with host CA trust enabled, `--container-build`, setup guard-toolchain builds, and `--container-toolchain add` verify HTTPS downloads against the bundle (builds receive it only as a non-persisted `build-ca` secret, never baked into images).
-- **Windows:** import Windows CAs into the Podman Machine first with `podman machine set --import-native-ca` (see [docs/windows.md](windows.md#trusting-a-host-ca-on-windows)).
+- **Windows & macOS:** opt into host CA import when `--container-setup` (or Windows `--container-install`) prepares the dedicated `sandboxes` Podman Machine — setup configures `--import-native-ca` (Podman 6.0+) before starting the machine and selects the imported guest bundle automatically (see [docs/windows.md](windows.md#trusting-a-host-ca-on-windows) and [docs/macos.md](macos.md)).

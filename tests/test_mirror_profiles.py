@@ -281,3 +281,59 @@ class LibraryTests(unittest.TestCase):
             with self.assertRaisesRegex(SetupError, 'Unsafe protected path'):
                 mirrors.main(['add', r'C:\profiles\explicit.json'], bad_lib_env)
             self.assertFalse((drive / 'lib').exists())
+
+    def test_host_sandbox_shared_mirrors_library_persists_and_uses_runtime_lock(self):
+        host_root = self.base / 'host-sandboxes'
+        host_root.mkdir(mode=0o700)
+        runtime = self.base / 'runtime'
+        runtime.mkdir(mode=0o700)
+        env = {'HOME': str(self.base / 'guest-home-1'), 'XDG_RUNTIME_DIR': str(runtime),
+               'WRAPPER_HOST_SANDBOX_DIR': str(host_root)}
+        expected = host_root / 'shared' / 'mirrors'
+        self.assertEqual(mirrors.library_path(env), expected)
+        source = self.write(self.base / 'pypi.json', sample('pypi') | {'default': True})
+        with patch.object(mirrors, 'mount_fstype', return_value='virtiofs'):
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(mirrors.main(['add', str(source)], env), 0)
+            # Host shares use a guest-local runtime lockfile instead of <library>/.lock.
+            self.assertFalse((expected / '.lock').exists())
+            self.assertTrue(list(runtime.glob('sandbox-mirrors-*.lock')))
+            # Simulate Podman Machine recreation with a brand-new guest HOME.
+            fresh_guest = env | {'HOME': str(self.base / 'guest-home-2')}
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(mirrors.main(['list'], fresh_guest), 0)
+            self.assertIn('pypi\t1\tdefault=yes\tinstalled', out.getvalue())
+            snapshot = mirrors.selection_snapshot(self.project, [self.project], [], fresh_guest)
+            self.assertIn('pypi', snapshot['profiles'])
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(mirrors.main(['remove', 'pypi'], fresh_guest), 0)
+            self.assertFalse((expected / 'pypi.json').exists())
+
+    def test_host_verified_drvfs_mirror_library_admitted_and_unverified_refused(self):
+        host_root = self.base / 'win-sandboxes'
+        host_root.mkdir(mode=0o777)
+        host_root.chmod(0o777)
+        runtime = self.base / 'win-runtime'
+        runtime.mkdir(mode=0o700)
+        source = self.write(self.base / 'npm.json', sample('npm'))
+        drvfs_env = {'HOME': str(self.base / 'wsl-home'), 'XDG_RUNTIME_DIR': str(runtime),
+                     'WRAPPER_HOST_SANDBOX_DIR': str(host_root), 'WRAPPER_HOST_SANDBOX_DRVFS': '1'}
+        def fake_fstype(path, **_):
+            return 'drvfs' if common.same_or_inside(path, host_root) else 'ext4'
+        with patch.object(common, 'mount_fstype', side_effect=fake_fstype), \
+                patch.object(mirrors, 'mount_fstype', side_effect=fake_fstype):
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(mirrors.main(['add', str(source)], drvfs_env), 0)
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(mirrors.main(['list'], drvfs_env), 0)
+            self.assertIn('npm\t1\tdefault=no\tinstalled', out.getvalue())
+            # Without WRAPPER_HOST_SANDBOX_DRVFS=1, 0777 drvfs library is refused.
+            unverified = dict(drvfs_env)
+            unverified.pop('WRAPPER_HOST_SANDBOX_DRVFS')
+            with self.assertRaises(SetupError):
+                mirrors.main(['list'], unverified)
+        # On virtiofs, 0777 is refused even if WRAPPER_HOST_SANDBOX_DRVFS=1.
+        with patch.object(common, 'mount_fstype', return_value='virtiofs'), \
+                patch.object(mirrors, 'mount_fstype', return_value='virtiofs'):
+            with self.assertRaises(SetupError):
+                mirrors.main(['list'], drvfs_env)

@@ -60,6 +60,19 @@ def native_path(path):
     return result
 
 
+def host_sandbox_root(raw):
+    directory = Path(raw)
+    if not directory.is_absolute() or any(c in raw for c in ('\0', '\n', '\r', ':')):
+        raise GuestError('Invalid host sandbox data directory.')
+    if directory.is_symlink():
+        raise GuestError('Host sandbox data directory must not be a symbolic link.')
+    resolved = trusted(directory, missing=True)
+    mounted = mount_at(resolved)
+    if mounted['fstype'] not in SHARES or 'rw' not in mounted['options'].split(','):
+        raise GuestError('Host sandbox data directory must reside on a writable Podman Machine share.')
+    return resolved
+
+
 def shared_project(path):
     directory = Path(path)
     if not directory.is_absolute() or directory.resolve() != directory or not directory.is_dir():
@@ -260,7 +273,7 @@ def consume(directory):
     request.unlink()
     source = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(source / 'setup'))
-    from common import PROFILE, MANIFEST, load, runtime_environment, writable_mounts
+    from common import PROFILE, MANIFEST, allowed_host_sandbox_mount, load, runtime_environment, writable_mounts
     if PROFILE.name != value['wrapper']:
         raise GuestError('The installed profile does not match the selected wrapper.')
     workspace = shared_project(value['directory'])
@@ -271,6 +284,12 @@ def consume(directory):
     for key in ('CONTAINER_HOST', 'CONTAINER_CONNECTION', 'BASH_ENV', 'ENV', 'SSH_AUTH_SOCK'):
         env.pop(key, None)
     env['WRAPPER_MACOS_INSTALLATION'] = str(root)
+    host_root = None
+    raw_host_root = value['env'].get('WRAPPER_HOST_SANDBOX_DIR', '')
+    if raw_host_root:
+        host_root = host_sandbox_root(raw_host_root)
+        protect_mac_scope(workspace, [str(host_root)])
+        env['WRAPPER_HOST_SANDBOX_DIR'] = str(host_root)
     if value['files']:
         if set(MANIFEST) != set(value['files']):
             raise GuestError('Staged setup inputs do not match the installation manifest.')
@@ -280,8 +299,27 @@ def consume(directory):
     derived.update(env)
     mounts = writable_mounts(derived, value['args'], saved['worktree'], workspace=workspace)
     protect_mac_scope(workspace_scope(workspace, mounts[0]), value['paths'])
+    isolated = bool(derived.get(PROFILE.env('STATE_DIR')))
+    for index, path in enumerate(mounts[1:]):
+        if not path:
+            continue
+        resolved_mount = Path(path).resolve()
+        overlaps_host = (host_root is not None
+                         and (inside(folded(resolved_mount), folded(host_root))
+                              or inside(folded(host_root), folded(resolved_mount))))
+        if overlaps_host:
+            is_shared_dir = (not isolated) and (index > 0)
+            if not allowed_host_sandbox_mount(resolved_mount, host_root, is_shared_dir=is_shared_dir,
+                                              wrapper=PROFILE.name):
+                raise GuestError('Writable state mount overlaps protected host sandbox control or sibling paths.')
+            trusted(path, missing=True)
+            mounted = mount_at(path)
+            if mounted['fstype'] not in SHARES or 'rw' not in mounted['options'].split(','):
+                raise GuestError('Host-backed state mount must reside on a writable Podman Machine share.')
+        else:
+            native_path(path)
     protected = ('NETWORK_RUNTIME_DIR', 'NETWORK_POLICY', 'CA_BUNDLE', 'TOOLCHAINS_DIR')
-    for path in mounts[1:] + [saved['command'], *(derived.get(PROFILE.env(k)) for k in protected)]:
+    for path in [saved['command'], *(derived.get(PROFILE.env(k)) for k in protected)]:
         if path:
             native_path(path)
     command = trusted(saved['command'])

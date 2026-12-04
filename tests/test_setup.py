@@ -311,6 +311,52 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(Path(value['installation']).exists())
         self.assertFalse(self.calls())
 
+    def test_host_ca_trust_handoff_skips_double_prompt_and_resolves_bundle(self):
+        bundle = self.base / 'system-ca.crt'
+        bundle.write_text('-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n')
+        # Basic setup with WRAPPER_HOST_CA_TRUST=0: skips CA opt-in and bundle prompts.
+        with patch.dict(os.environ, self.env | {'WRAPPER_HOST_CA_TRUST': '0'}, clear=True), \
+                patch.object(setup, 'SOURCE', ROOT), \
+                patch.object(setup, 'verified_endpoint', return_value='default'), \
+                patch.object(setup, 'acknowledge_network', return_value=True), \
+                patch('builtins.input', side_effect=['', '', '']) as mocked_input, patch('builtins.print'):
+            value, _ = setup.questionnaire(advanced=False)
+        self.assertFalse(value['trust_ca'])
+        self.assertEqual(value['ca_bundle'], '')
+        self.assertEqual(len(mocked_input.call_args_list), 3)
+
+        # Basic setup with WRAPPER_HOST_CA_TRUST=1: auto-resolves imported bundle without asking again.
+        with patch.dict(os.environ, self.env | {'WRAPPER_HOST_CA_TRUST': '1', 'WRAPPER_WINDOWS_SETUP': '1'}, clear=True), \
+                patch.object(setup, 'SOURCE', ROOT), \
+                patch.object(setup, 'SYSTEM_CA_BUNDLES', (str(self.base / 'absent.crt'), str(bundle))), \
+                patch.object(setup, 'verified_endpoint', return_value='default'), \
+                patch.object(setup, 'acknowledge_network', return_value=True), \
+                patch('builtins.input', side_effect=['', '', '']) as mocked_input, patch('builtins.print'):
+            value, _ = setup.questionnaire(advanced=False)
+        self.assertTrue(value['trust_ca'])
+        self.assertEqual(value['ca_bundle'], str(bundle))
+        self.assertEqual(len(mocked_input.call_args_list), 3)
+
+        # Advanced setup with WRAPPER_HOST_CA_TRUST=1: skips yes/no, proposes imported bundle, accepts custom path.
+        custom = self.base / 'custom-ca.crt'
+        custom.write_text('-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n')
+        adv_value = self.value.copy()
+        with patch.dict(os.environ, self.env | {'WRAPPER_HOST_CA_TRUST': '1', 'WRAPPER_MACOS_INSTALLATION': '/opt/s'}, clear=True), \
+                patch.object(setup, 'SYSTEM_CA_BUNDLES', (str(bundle),)), \
+                patch('builtins.input', side_effect=['', '', '', '', str(custom)]) as mocked_input, patch('builtins.print'):
+            setup.resource_and_ca_questions(adv_value, advanced=True)
+        self.assertTrue(adv_value['trust_ca'])
+        self.assertEqual(adv_value['ca_bundle'], str(custom))
+        self.assertEqual(mocked_input.call_args_list[-1].args[0],
+                         f'CA bundle file (inside the Linux Podman Machine) [{bundle}]: ')
+
+        # Invalid WRAPPER_HOST_CA_TRUST fails closed.
+        bad_value = self.value.copy()
+        with patch.dict(os.environ, self.env | {'WRAPPER_HOST_CA_TRUST': 'invalid'}, clear=True), \
+                patch('builtins.input', side_effect=['', '', '']), patch('builtins.print'):
+            with self.assertRaisesRegex(common.SetupError, 'WRAPPER_HOST_CA_TRUST'):
+                setup.resource_and_ca_questions(bad_value, advanced=False)
+
     def test_acknowledgements_are_independent_and_shared_with_advanced_selection(self):
         root = Path(self.value['installation'])
         with patch.dict(os.environ, self.env, clear=True), patch('builtins.print'), \
@@ -806,6 +852,14 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
         common.protect_mounts(self.value | {'worktree': True}, unrestricted, workspace=app)
         with self.assertRaisesRegex(common.SetupError, 'must be an absolute path'):
             common.protect_mounts(self.value, unrestricted | {common.WINDOWS_ENTRY: 'C:\\checkout'}, workspace=app)
+        # Shared sandbox machine config/state directories are protected against direct and saved-worktree mounts.
+        for env_name, sub in (('WRAPPER_WINDOWS_SANDBOX_CONFIG', 'sandboxes-cfg'),
+                              ('WRAPPER_WINDOWS_SANDBOX_STATE', 'sandboxes-state')):
+            protected = projects / sub
+            with self.subTest(env_name=env_name):
+                with self.assertRaises(common.EntryOverlap):
+                    common.protect_mounts(self.value | {'worktree': True},
+                                          unrestricted | {env_name: str(protected)}, workspace=app)
 
     def test_windows_entry_comparison_ignores_case_only_on_drive_mounts(self):
         mounts = [Path('/mnt/c/WORK/Wrapper-Checkout')]
@@ -2411,6 +2465,268 @@ exec python3 -c 'import os,signal; print(os.getpid(),flush=True); signal.pause()
         compile_call = next(c for c in calls if c['args'][0] == 'run')
         self.assertIn('--network=none', compile_call['args'])
         self.assertEqual([c['args'][-1] for c in calls if c['args'][0] == 'rm'], ['d' * 64])
+
+    def test_host_sandbox_defaults_and_writable_mounts(self):
+        host_root = self.base / 'host-sandboxes'
+        host_root.mkdir(mode=0o700)
+        env = self.env | {'WRAPPER_HOST_SANDBOX_DIR': str(host_root)}
+        self.assertEqual(common.default_config_dir(env), host_root / PROFILE.name / 'config')
+        self.assertEqual(common.default_state_dir(env), host_root / PROFILE.name / 'state')
+        self.assertEqual(common.shared_dirs_base(env), host_root / 'shared')
+        mounts = common.writable_mounts(env, workspace=self.workspace)
+        self.assertEqual(mounts[0], self.workspace.resolve())
+        self.assertEqual(mounts[1], (host_root / PROFILE.name / 'config').resolve())
+        self.assertEqual(mounts[2:], [(host_root / 'shared' / item).resolve() for item in PROFILE.shared_dirs])
+        isolated_state = host_root / PROFILE.name / 'state'
+        isolated_mounts = common.writable_mounts(env | {name('STATE_DIR'): str(isolated_state)}, workspace=self.workspace)
+        self.assertEqual(isolated_mounts, [self.workspace.resolve(), isolated_state.resolve()])
+
+    def test_protect_mounts_host_sandbox_isolation_allowlist(self):
+        host_root = self.base / 'host-sandboxes'
+        host_root.mkdir(mode=0o700)
+        value = self.value | {'network': 'offline', 'auth': 'none', 'state_dir': '',
+                              'config_dir': str(host_root / PROFILE.name / 'config')}
+        base_env = self.env | {name('NETWORK'): 'offline', 'WRAPPER_HOST_SANDBOX_DIR': str(host_root),
+                               PROFILE.config_dir_env: str(host_root / PROFILE.name / 'config')}
+        # Valid shared config inside <host_root>/<wrapper>/config and shared dirs inside <host_root>/shared/...
+        common.protect_mounts(value, base_env, workspace=self.workspace)
+        # Valid isolated state inside <host_root>/<wrapper>/state
+        iso_dir = host_root / PROFILE.name / 'state'
+        iso_env = self.env | {name('NETWORK'): 'offline', 'WRAPPER_HOST_SANDBOX_DIR': str(host_root),
+                              name('STATE_DIR'): str(iso_dir)}
+        iso_value = value | {'state_dir': str(iso_dir), 'config_dir': ''}
+        common.protect_mounts(iso_value, iso_env, workspace=self.workspace)
+        # Workspace overlapping host_root is refused.
+        for bad_workspace in (host_root, host_root / 'sub', self.base):
+            bad_workspace.mkdir(parents=True, exist_ok=True)
+            with self.subTest(bad_workspace=bad_workspace), self.assertRaises(common.EntryOverlap):
+                common.protect_mounts(value, base_env, workspace=bad_workspace)
+        # Control files and sibling wrappers must never be mounted as writable state.
+        forbidden_configs = (
+            host_root,
+            host_root / PROFILE.name,
+            host_root / PROFILE.name / 'preferences.json',
+            host_root / 'machine.json',
+            host_root / 'shared',
+            host_root / 'shared' / 'mirrors',
+            host_root / 'shared' / 'toolchains',
+            host_root / 'other-wrapper' / 'config',
+        )
+        for bad_config in forbidden_configs:
+            with self.subTest(bad_config=bad_config), self.assertRaises(common.EntryOverlap):
+                common.protect_mounts(
+                    value | {'config_dir': str(bad_config)},
+                    self.env | {name('NETWORK'): 'offline', 'WRAPPER_HOST_SANDBOX_DIR': str(host_root),
+                                PROFILE.config_dir_env: str(bad_config)},
+                    workspace=self.workspace,
+                )
+        # Case-insensitive /mnt/<drive>/... overlap comparison for Windows drvfs roots.
+        self.assertTrue(common.allowed_host_sandbox_mount(
+            f'/mnt/C/Users/me/.config/sandboxes/{PROFILE.name}/config',
+            '/mnt/c/Users/me/.config/sandboxes', is_shared_dir=False))
+        self.assertFalse(common.allowed_host_sandbox_mount(
+            '/mnt/C/Users/me/.config/sandboxes/other/config',
+            '/mnt/c/Users/me/.config/sandboxes', is_shared_dir=False))
+        self.assertFalse(common.allowed_host_sandbox_mount(
+            '/mnt/C/Users/me/.config/sandboxes/shared/Mirrors',
+            '/mnt/c/Users/me/.config/sandboxes', is_shared_dir=True))
+
+    def test_host_verified_drvfs_privacy_admission_and_fail_closed(self):
+        host_root = self.base / 'drvfs-sandboxes'
+        host_root.mkdir(mode=0o777)
+        host_root.chmod(0o777)
+        cfg = host_root / PROFILE.name / 'config'
+        cfg.mkdir(parents=True, mode=0o777)
+        cfg.chmod(0o777)
+        outside = self.base / 'outside-0777'
+        outside.mkdir(mode=0o777)
+        outside.chmod(0o777)
+        link = host_root / PROFILE.name / 'config-link'
+        link.symlink_to(cfg)
+        env = self.env | {'WRAPPER_HOST_SANDBOX_DIR': str(host_root), 'WRAPPER_HOST_SANDBOX_DRVFS': '1'}
+        # Admitted only when confirmed drvfs/9p, strictly inside host_root, no symlink, and marker is '1'.
+        for fstype in ('drvfs', '9p'):
+            with self.subTest(fstype=fstype), patch.object(common, 'mount_fstype',
+                                                           side_effect=lambda p, **_: fstype if common.same_or_inside(p, host_root) else 'ext4'):
+                self.assertTrue(common.host_verified_drvfs(cfg, env=env))
+                self.assertEqual(common.private(cfg, env=env), cfg.resolve())
+                # Symlink inside host_root fails closed.
+                self.assertFalse(common.host_verified_drvfs(link, env=env))
+                with self.assertRaises(common.SetupError):
+                    common.private(link, env=env)
+                # 0777 path outside host_root fails closed.
+                self.assertFalse(common.host_verified_drvfs(outside, env=env))
+                with self.assertRaises(common.SetupError):
+                    common.private(outside, env=env)
+        # Unverified marker (unset or '0') fails closed even on drvfs.
+        with patch.object(common, 'mount_fstype', return_value='drvfs'):
+            for marker in ('', '0'):
+                with self.assertRaises(common.SetupError):
+                    common.private(cfg, env=self.env | {'WRAPPER_HOST_SANDBOX_DIR': str(host_root),
+                                                        'WRAPPER_HOST_SANDBOX_DRVFS': marker})
+        # Native ext4 and macOS virtiofs NEVER relax POSIX 0700 even if marker is '1'.
+        for fstype in ('ext4', 'virtiofs'):
+            with self.subTest(strict_fstype=fstype), patch.object(common, 'mount_fstype', return_value=fstype):
+                self.assertFalse(common.host_verified_drvfs(cfg, env=env))
+                with self.assertRaises(common.SetupError):
+                    common.private(cfg, env=env)
+
+    def test_portable_host_preferences_round_trip_and_rejections(self):
+        host_root = self.base / 'host-prefs'
+        host_root.mkdir(mode=0o700)
+        env = self.env | {'WRAPPER_HOST_SANDBOX_DIR': str(host_root)}
+        self.assertIsNone(common.load_host_preferences(env=env))
+        saved_path = common.save_host_preferences(self.value | {'worktree': True, 'memory_limit': '8g'}, env=env)
+        self.assertEqual(saved_path, (host_root / PROFILE.name / 'preferences.json').resolve())
+        self.assertEqual(saved_path.stat().st_mode & 0o777, 0o600)
+        loaded = common.load_host_preferences(env=env)
+        self.assertEqual(loaded['schema_version'], 1)
+        self.assertEqual(loaded['wrapper'], PROFILE.name)
+        self.assertEqual(loaded['state_mode'], 'shared')
+        self.assertTrue(loaded['worktree'])
+        self.assertEqual(loaded['memory_limit'], '8g')
+        self.assertNotIn('installation', loaded)
+        self.assertNotIn('image_id', loaded)
+        # Isolated mode saves state_mode='isolated'.
+        common.save_host_preferences(self.value | {'state_dir': str(host_root / PROFILE.name / 'state'), 'config_dir': ''}, env=env)
+        self.assertEqual(common.load_host_preferences(env=env)['state_mode'], 'isolated')
+        # Group-readable file is rejected on POSIX.
+        saved_path.chmod(0o640)
+        with self.assertRaises(common.SetupError):
+            common.load_host_preferences(env=env)
+        # Same readable file admitted when on host-verified drvfs.
+        with patch.object(common, 'mount_fstype',
+                          side_effect=lambda p, **_: 'drvfs' if common.same_or_inside(p, host_root) else 'ext4'):
+            self.assertEqual(common.load_host_preferences(env=env | {'WRAPPER_HOST_SANDBOX_DRVFS': '1'})['state_mode'], 'isolated')
+        saved_path.chmod(0o600)
+        # Unknown field, wrong schema_version, wrapper mismatch, and symlink are rejected.
+        for bad in (
+            loaded | {'secret': 'nope'},
+            loaded | {'schema_version': 99},
+            loaded | {'wrapper': 'other-wrapper'},
+            loaded | {'state_mode': 'invalid'},
+        ):
+            saved_path.write_text(json.dumps(bad) + '\n')
+            with self.assertRaises(common.SetupError):
+                common.load_host_preferences(env=env)
+        other = self.base / 'elsewhere.json'
+        other.write_text(json.dumps(loaded) + '\n')
+        other.chmod(0o600)
+        saved_path.unlink()
+        saved_path.symlink_to(other)
+        with self.assertRaises(common.SetupError):
+            common.load_host_preferences(env=env)
+
+    def test_setup_questionnaire_host_defaults_and_fresh_vm_seeding_from_preferences_json(self):
+        host_root = self.base / 'host-setup-seed'
+        host_root.mkdir(mode=0o700)
+        # Put a marker file in legacy guest ~/.config to prove setup never copies/imports it.
+        legacy_cfg = self.home / CONFIG_HOME
+        legacy_cfg.mkdir(parents=True, mode=0o700)
+        (legacy_cfg / 'legacy-secret.txt').write_text('guest-only')
+        env = self.env | {'WRAPPER_HOST_SANDBOX_DIR': str(host_root), 'WRAPPER_HOST_CA_TRUST': '0'}
+        # 1) Fresh basic setup without preferences.json defaults config_dir to <host_root>/<wrapper>/config.
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(setup, 'verified_endpoint', return_value='default'), \
+                patch.object(setup, 'acknowledge_network', return_value=True), \
+                patch.object(setup, 'ask', side_effect=lambda _label, default='', choices=None: default), \
+                patch('builtins.print'):
+            chosen, old = setup.questionnaire(advanced=False)
+        self.assertIsNone(old)
+        self.assertEqual(chosen['config_dir'], str(host_root / PROFILE.name / 'config'))
+        self.assertEqual(chosen['state_dir'], '')
+        self.assertFalse((host_root / PROFILE.name / 'config' / 'legacy-secret.txt').exists())
+        # 2) Seed fresh VM from portable host preferences.json (isolated mode + worktree + lifetime + memory).
+        common.save_host_preferences(
+            self.value | {'state_dir': str(host_root / PROFILE.name / 'state'), 'config_dir': '',
+                          'worktree': True, 'memory_limit': '8g', 'run_timeout': '3600'},
+            env=env,
+        )
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(setup, 'verified_endpoint', return_value='default'), \
+                patch.object(setup, 'acknowledge_network', return_value=True), \
+                patch.object(setup, 'ask', side_effect=lambda _label, default='', choices=None: default), \
+                patch('builtins.print'):
+            seeded_basic, old = setup.questionnaire(advanced=False)
+        self.assertIsNone(old)
+        self.assertEqual(seeded_basic['state_dir'], str(host_root / PROFILE.name / 'state'))
+        self.assertEqual(seeded_basic['config_dir'], '')
+        self.assertTrue(seeded_basic['worktree'])
+        self.assertEqual(seeded_basic['run_timeout'], '3600')
+        self.assertEqual(seeded_basic['memory_limit'], '4g')
+        self.assertFalse((host_root / PROFILE.name / 'state').exists())
+        # Advanced setup proposes saved memory_limit='8g' and isolated path from preferences.json.
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(setup, 'launch_service', return_value=True), \
+                patch.object(setup, 'choose_network', side_effect=lambda default, _root: default), \
+                patch.object(setup, 'ask', side_effect=lambda _label, default='', choices=None: default), \
+                patch.object(setup, 'yes', side_effect=lambda _q, default=False: default), \
+                patch('builtins.print'):
+            seeded_adv, _ = setup.questionnaire(advanced=True)
+        self.assertEqual(seeded_adv['state_dir'], str(host_root / PROFILE.name / 'state'))
+        self.assertEqual(seeded_adv['memory_limit'], '8g')
+        self.assertEqual(seeded_adv['run_timeout'], '3600')
+        self.assertTrue(seeded_adv['worktree'])
+        # 3) Malformed preferences.json fails early naming preferences.json.
+        (host_root / PROFILE.name / 'preferences.json').write_text('{"schema_version": 999}\n')
+        with patch.dict(os.environ, env, clear=True), \
+                patch('builtins.print'), \
+                self.assertRaisesRegex(common.SetupError, 'preferences.json'):
+            setup.questionnaire(advanced=False)
+
+    def test_offer_toolchain_restore_accept_decline_failure_and_noop(self):
+        host_root = self.base / 'host-restore-prompt'
+        recipes = host_root / 'shared' / 'toolchains'
+        recipes.mkdir(mode=0o700, parents=True)
+        _, release = self.release()
+        env = self.env | {'WRAPPER_HOST_SANDBOX_DIR': str(host_root)}
+        # 1) No saved recipes -> no prompt.
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(setup, 'yes', side_effect=AssertionError('unexpected prompt')), \
+                patch.object(setup, 'run_toolchain_restore', side_effect=AssertionError('unexpected restore')):
+            setup.offer_toolchain_restore(self.value, release)
+        # Save one recipe on host.
+        recipe_file = recipes / 'go.json'
+        recipe_file.write_text(json.dumps({
+            'schema': 2, 'name': 'go', 'version': '1.23',
+            'sources': [{'url': 'https://example.test/go.tar.gz', 'sha256': 'a' * 64}],
+            'check': ['go', 'version'], 'default': True,
+        }) + '\n')
+        recipe_file.chmod(0o600)
+        # 2) Operator accepts -> runs restore via activated release.
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(setup, 'yes', return_value=True) as ask, \
+                patch.object(setup, 'run_toolchain_restore', return_value=subprocess.CompletedProcess([], 0)) as restore, \
+                patch('builtins.print') as printed:
+            setup.offer_toolchain_restore(self.value, release)
+        ask.assert_called_once()
+        restore.assert_called_once()
+        self.assertTrue(any('go' in ' '.join(map(str, c.args)) for c in printed.call_args_list))
+        # 3) Operator declines on Windows entry -> prints <name>.ps1 --container-toolchain restore and does not run restore.
+        with patch.dict(os.environ, env | {'WRAPPER_WINDOWS_SETUP': '1'}, clear=True), \
+                patch.object(setup, 'yes', return_value=False), \
+                patch.object(setup, 'run_toolchain_restore', side_effect=AssertionError('unexpected restore')), \
+                patch('builtins.print') as printed:
+            setup.offer_toolchain_restore(self.value, release)
+        output = '\n'.join(' '.join(map(str, c.args)) for c in printed.call_args_list)
+        self.assertIn(PROFILE.name + '.ps1 --container-toolchain restore', output)
+        # 4) Failure or KeyboardInterrupt during restore never raises or rolls back setup.
+        for outcome in (subprocess.CompletedProcess([], 1), KeyboardInterrupt()):
+            with self.subTest(outcome=type(outcome).__name__), \
+                    patch.dict(os.environ, env, clear=True), \
+                    patch.object(setup, 'yes', return_value=True), \
+                    patch.object(setup, 'run_toolchain_restore', side_effect=[outcome]), \
+                    patch('builtins.print') as printed:
+                setup.offer_toolchain_restore(self.value, release)
+            output = '\n'.join(' '.join(map(str, c.args)) for c in printed.call_args_list)
+            self.assertIn('--container-toolchain restore', output)
+        # 5) Already installed in guest library -> no prompt.
+        lib = self.home / '.local/share/sandbox-toolchains'
+        (lib / 'go').mkdir(mode=0o700, parents=True)
+        (lib / 'go' / 'toolchain.json').write_text(json.dumps({'name': 'go', 'version': '1.23'}))
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(setup, 'yes', side_effect=AssertionError('unexpected prompt')):
+            setup.offer_toolchain_restore(self.value, release)
 
 
 SHELL_HARNESS = r'''

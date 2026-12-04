@@ -180,12 +180,11 @@ an independently audited filter. Keep mandatory per-session refusal on failed en
 
 ## Local installation qualification
 
-After preparing protected code, guard, images and provider inputs, run the
-installed wrapper's `--container-qualify` alone. Guided setup does this before
-activating its candidate. No credential, public provider endpoint, image pull or
-build is required by the gate; necessary images must already be prepared under
-separate maintenance authorization. Direct environment-based invocation remains
-supported after a matching qualification report exists.
+Guided setup qualifies the candidate before activation. A managed restricted
+launch runs the same gate before opening the session if it lacks current
+matching evidence. For diagnostics or a manually prepared installation, invoke
+`--container-qualify` alone. The fixed gate uses protected fixtures and locally
+prepared images. Image pulls and builds require separate maintenance authorization.
 
 The gate uses bounded disposable resources and fixed protected programs. An
 isolated dual-stack bridge hosts controlled TCP/UDP peers; unconfined positive
@@ -239,9 +238,11 @@ Report paths cannot escape via
 symlinks, become application-writable or be repaired recursively.
 
 Ordinary launches require matching evidence and still run all engine/path,
-bootstrap and readiness checks. Reboots and relevant updates require another
-gate; unidentifiable active LSM policy forces one each launch. Failures stay
-closed with `ineligible` or `qualification-required` status. A local pass reports
+bootstrap and readiness checks. The boot ID is part of the fingerprint, so the
+first managed launch after a reboot qualifies the new boot. Concurrent managed
+launches with the same identity share the first reusable report. Unidentifiable
+active LSM policy requires a gate at each launch. Failures stay closed with
+`ineligible` or `qualification-required` status. A local pass reports
 `locally-qualified`, with a visible notice that the combination is not
 release-measured. Only an exact protected entry in `release_acceptance.json`
 permits `release-measured`; the shipped inventory is empty and the gate cannot

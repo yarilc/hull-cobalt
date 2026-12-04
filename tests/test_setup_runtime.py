@@ -95,8 +95,13 @@ class SetupRuntime(unittest.TestCase):
         shim_dir = self.base / 'test-engine'
         shim_dir.mkdir()
         shim = shim_dir / 'podman'
+        self.reject_qualification = self.base / 'reject-qualification'
         shim.write_text('#!/usr/bin/env python3\nimport os,sys\nfrom pathlib import Path\n'
             + 'args=sys.argv[1:]\n'
+            + "if args[:2] == ['network','create'] and args[-1].startswith("
+            + repr(REAL_PROFILE.name + '-qualification-') + '):\n'
+            + ' if Path(' + repr(str(self.reject_qualification)) + ').exists():\n'
+            + "  print('synthetic qualification network refusal', file=sys.stderr); sys.exit(23)\n"
             + "if args[:2] == ['image','exists'] and args[-1] in " + repr(('localhost/antigravity-cli:latest', prepared_runtime)) + ":\n"
             + ' sys.exit(1 if Path(' + repr(str(self.base / 'withhold-runtime')) + ').exists() else 0)\n'
             + "if args[:2] == ['image','inspect'] and '{{.Id}}' in args and args[-1] in " + repr(('localhost/antigravity-cli:latest', prepared_runtime)) + ":\n"
@@ -169,6 +174,50 @@ class SetupRuntime(unittest.TestCase):
         return pty_run(['bash', str(source / 'antigravity-container.sh'), '--container-advanced-setup'],
                        self.env, self.workspace, answers, timeout=240)
 
+    def check_managed_account_bootstrap(self, release, launch_env):
+        profile = REAL_PROFILE.policy_profile('account')
+        env = launch_env | {REAL_PROFILE.env('NETWORK_PROFILE'): profile}
+        marker = 'ANTIGRAVITY_BOOTSTRAP_INPUT_OK'
+        report_dir = release / 'qualification'
+        before = set(report_dir.glob('*.json'))
+        self.assertEqual(len(before), 1)
+
+        def launch():
+            return subprocess.run([str(self.command), '--container-shell'], cwd=self.workspace,
+                                  env=env, input='printf ' + marker + '\n',
+                                  capture_output=True, text=True, timeout=360)
+
+        self.reject_qualification.touch()
+        try:
+            refused = launch()
+        finally:
+            self.reject_qualification.unlink()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn('status=qualification-required', refused.stderr)
+        self.assertIn('synthetic qualification network refusal', refused.stderr)
+        self.assertNotIn(marker, refused.stdout)
+        self.assertEqual(set(report_dir.glob('*.json')), before)
+
+        qualified = launch()
+        self.assertEqual(qualified.returncode, 0, qualified.stdout + qualified.stderr)
+        progress = 'running local qualification before starting the session'
+        self.assertIn(progress, qualified.stderr)
+        self.assertIn(marker, qualified.stdout)
+        reports = set(report_dir.glob('*.json')) - before
+        self.assertEqual(len(reports), 1)
+        report = reports.pop()
+        evidence = json.loads(report.read_bytes())
+        self.assertEqual((evidence['identity']['mode'], evidence['identity']['profile']), ('provider', profile))
+
+        repeated = launch()
+        self.assertEqual(repeated.returncode, 0, repeated.stdout + repeated.stderr)
+        self.assertIn(marker, repeated.stdout)
+        if evidence['reusable']:
+            self.assertNotIn(progress, repeated.stderr)
+            self.assertEqual(json.loads(report.read_bytes()), evidence)
+        else:
+            self.assertIn(progress, repeated.stderr)
+
     def test_fresh_provider_new_terminal_rerun_offline_and_failed_update(self):
         # Regression: a caller-owned 0755 root from manual installation is
         # protected but not private. Preserve it without chmod or replacement.
@@ -189,8 +238,8 @@ class SetupRuntime(unittest.TestCase):
         reports = list((release / 'qualification').glob('*.json'))
         self.assertEqual(len(reports), 1)
         report = reports[0]
-        original_report = report.read_bytes()
-        self.assertEqual(json.loads(original_report)['identity']['mode'], 'provider')
+        identity = json.loads(report.read_bytes())['identity']
+        self.assertEqual((identity['mode'], identity['profile']), ('provider', REAL_PROFILE.policy_profile('gemini')))
         self.assertEqual(report.stat().st_mode & 0o777, 0o600)
         first = json.loads((release / 'setup.json').read_text())
         self.tags.add(first['image'])
@@ -201,15 +250,17 @@ class SetupRuntime(unittest.TestCase):
         self.assertNotIn('podman_socket', first)
         guard = (release / 'network/bin/sandbox-egress-guard').read_bytes()
         # No exported wrapper/network settings in this fresh launch environment.
+        launch_env = {'PATH': self.env['PATH'], 'HOME': self.env['HOME']}
         result = subprocess.run([str(self.command), '--version'], cwd=self.workspace,
-                                env={'PATH': self.env['PATH'], 'HOME': self.env['HOME']},
-                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+                                env=launch_env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=360)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(VERSION, result.stdout)
         self.assertIn('enforced revision=abi3-seccomp-mux-v2', result.stderr)
         self.assertRegex(result.stderr, r'(INFO\[\d+\] Should restart: false|level=info msg="Should restart: false")')
         self.assertNotRegex(result.stderr, r'ERRO\[\d+\] Should restart: false')
         self.assertNotIn('level=error msg="Should restart: false"', result.stderr)
+        self.check_managed_account_bootstrap(release, launch_env)
+        original_report = report.read_bytes()
         # An otherwise complete candidate with historical proxy readiness must
         # fail smoke before changing the managed current release.
         old_source = self.base / 'old-proxy-source'

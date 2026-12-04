@@ -16,8 +16,10 @@ import unicodedata
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT / 'setup'))
 from common import MANIFEST, PROFILE, SetupError, launcher_paths  # noqa: E402
+import machine as mac_machine  # noqa: E402
 
 MACHINE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,62}')
 GUEST_USER = re.compile(r'[a-z_][a-z0-9_-]{0,31}')
@@ -172,6 +174,19 @@ def trusted_location(path):
     checked_host_path(existing)
 
 
+def check_host_sandbox_dir(path):
+    """Verify ~/.config/sandboxes is caller-owned, non-symlink, and private (0700) when present."""
+    trusted_location(path.parent)
+    if os.path.lexists(path):
+        info = path.lstat()
+        if path.is_symlink() or not stat.S_ISDIR(info.st_mode):
+            fail(f'The macOS sandbox data directory {path} must be a directory, not a symbolic link.')
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            fail(f'The macOS sandbox data directory {path} must be caller-owned and private (chmod 700 {path}); '
+                 'existing permissions were not changed.')
+    return path
+
+
 def check_mac_command(installation, command):
     """Refuse an unrelated command or installation before the guest is contacted."""
     trusted_location(command.parent)
@@ -311,12 +326,32 @@ def invoke(transport, payload, token, guest, tty):
             signal.signal(sig, handler)
 
 
+def prompt_ask(label, default=''):
+    suffix = f' [{default}]' if default != '' else ''
+    answer = input(f'{label}{suffix}: ').strip()
+    return answer if answer != '' else default
+
+
+def prompt_yes(question, default=False):
+    hint = 'yes' if default else 'no'
+    while True:
+        answer = input(f'{question} (yes/no) [{hint}]: ').strip().lower()
+        if not answer:
+            return default
+        if answer in ('y', 'yes'):
+            return True
+        if answer in ('n', 'no'):
+            return False
+        print('Please answer yes or no.')
+
+
 def main(entry, args, env):
     if '--container-help' in args or args[:1] == ['--help']:
-        print(f'{PROFILE.name} on macOS uses a running rootless Apple Silicon Podman Machine.')
-        print(f'Set {PROFILE.env("MACOS_MACHINE")} to select a machine. The default is podman-machine-default.')
+        print(f'{PROFILE.name} on macOS uses the dedicated rootless Apple Silicon Podman Machine '
+              f'(default: {mac_machine.DEFAULT_MACHINE}).')
+        print(f'Set {PROFILE.env("MACOS_MACHINE")} to select another local machine; the wrapper starts and stops it automatically.')
         print(f'Run {PROFILE.wrapper} --container-setup from its checkout in an interactive terminal.')
-        print(f'Use {PROFILE.wrapper} --container-advanced-setup for all installation choices.')
+        print(f'Use {PROFILE.wrapper} --container-advanced-setup for machine and installation choices.')
         return 0
     if sys.platform != 'darwin' or os.uname().machine != 'arm64':
         fail('Run the macOS launcher natively on Apple Silicon.')
@@ -327,46 +362,65 @@ def main(entry, args, env):
     tty = sys.stdin.isatty() and sys.stdout.isatty()
     if setup and not tty:
         fail(setup_option + ' requires an interactive terminal.')
-    machine_name = env.get(PROFILE.env('MACOS_MACHINE')) or 'podman-machine-default'
-    machine = read_machine(machine_name, env)
+    machine_name = mac_machine.validate_machine_name(env.get(PROFILE.env('MACOS_MACHINE')) or mac_machine.DEFAULT_MACHINE)
     directory = Path.cwd().resolve()
     host_home = Path.home().resolve()
     state = host_home / '.local/state' / PROFILE.name / 'macos'
     resolved_entry, links = launcher_paths(entry)
     installation, command = mac_command_paths(host_home)
-    protected = {resolved_entry.parent, *(link.parent for link in links), machine[2], machine[3], state, state.resolve(),
-                 host_home / '.ssh', host_home / '.config/containers',
-                 host_home / '.local/share/containers/podman/machine', host_home / 'Library/LaunchAgents',
-                 installation, installation / 'current', command}
+    shared_config = mac_machine.config_dir(host_home)
+    shared_state = mac_machine.state_root(host_home)
+    early_protected = {resolved_entry.parent, *(link.parent for link in links), state,
+                       host_home / '.ssh', host_home / '.config/containers',
+                       host_home / '.local/share/containers/podman/machine', host_home / 'Library/LaunchAgents',
+                       installation, installation / 'current', command, shared_config, shared_state}
+    scope = directory.parent if '--container-git-worktree' in args else directory
     if not setup:
-        scope = directory.parent if '--container-git-worktree' in args else directory
-        protects_workspace(scope, protected)
+        protects_workspace(scope, early_protected)
     if directory in (Path('/'), Path('/Users'), host_home):
         fail('Select a shared project directory below the macOS home.')
+    check_host_sandbox_dir(shared_config)
     inputs = {}
+    machine_cfg = None
     if setup:
         check_mac_command(installation, command)
         inputs = setup_inputs()
-    known_hosts = establish_state(state, setup)
-    # Setup lists the Mac command in its plan, under the same consent.
-    request_env = host_overrides(env) | ({'WRAPPER_MACOS_COMMAND': str(command)} if setup else {})
-    files = {name: base64.b64encode(data).decode('ascii') for name, data in inputs.items()}
-    payload = json.dumps({'wrapper': PROFILE.name, 'directory': str(directory), 'args': args,
-                          'installation': env.get(PROFILE.env('MACOS_INSTALL_DIR'), ''),
-                          'env': request_env, 'paths': [str(path) for path in sorted(protected)],
-                          'files': files}).encode('ascii')
-    token = uuid.uuid4().hex
-    guest = (Path(__file__).resolve().parent / 'guest.py').read_text()
-    probe = directory / ('.sandbox-macos-share-' + token)
-    # A disposable marker proves the guest sees this Mac directory. It only
-    # contains a public constant and is separate from the private request.
-    with probe.open('xb') as handle:
-        handle.write(b'sandbox-macos-share\n')
-    try:
-        status = invoke(lambda interactive: ssh_command(machine_name, machine, known_hosts, interactive, setup),
-                        payload, token, guest, tty)
-    finally:
-        probe.unlink(missing_ok=True)
+        machine_cfg = mac_machine.prepare_machine_for_setup(
+            machine_name, host_home, env,
+            advanced=(setup_option == '--container-advanced-setup'),
+            known_hosts_path=state / 'known_hosts',
+            ask_fn=prompt_ask, yes_fn=prompt_yes,
+        )
+    with mac_machine.machine_session(machine_name, host_home, env):
+        machine = read_machine(machine_name, env)
+        protected = early_protected | {machine[2], machine[3], state.resolve()}
+        if not setup:
+            protects_workspace(scope, protected)
+        known_hosts = establish_state(state, setup)
+        # Setup lists the Mac command in its plan, under the same consent, and
+        # forwards the host CA choice so guest setup does not prompt twice.
+        request_env = host_overrides(env)
+        request_env['WRAPPER_HOST_SANDBOX_DIR'] = str(shared_config)
+        if setup:
+            request_env['WRAPPER_MACOS_COMMAND'] = str(command)
+            request_env['WRAPPER_HOST_CA_TRUST'] = '1' if machine_cfg['import_native_ca'] else '0'
+        files = {name: base64.b64encode(data).decode('ascii') for name, data in inputs.items()}
+        payload = json.dumps({'wrapper': PROFILE.name, 'directory': str(directory), 'args': args,
+                              'installation': env.get(PROFILE.env('MACOS_INSTALL_DIR'), ''),
+                              'env': request_env, 'paths': [str(path) for path in sorted(protected)],
+                              'files': files}).encode('ascii')
+        token = uuid.uuid4().hex
+        guest = (Path(__file__).resolve().parent / 'guest.py').read_text()
+        probe = directory / ('.sandbox-macos-share-' + token)
+        # A disposable marker proves the guest sees this Mac directory. It only
+        # contains a public constant and is separate from the private request.
+        with probe.open('xb') as handle:
+            handle.write(b'sandbox-macos-share\n')
+        try:
+            status = invoke(lambda interactive: ssh_command(machine_name, machine, known_hosts, interactive, setup),
+                            payload, token, guest, tty)
+        finally:
+            probe.unlink(missing_ok=True)
     if not setup or status != 0:
         return status
     # Only a completed guest setup changes the Mac.

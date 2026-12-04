@@ -8,7 +8,7 @@ while retaining operator control of destinations and client package verification
 ## Requirements
 
 ### Requirement: Operator-managed mirror library
-The host SHALL provide `--container-mirror` `add <profile.json>`, `list`, `remove <name>` and `verify [<name>]` through each wrapper, storing validated, versioned operator profiles on protected native storage. `add` SHALL treat its argument strictly as a profile file path. Go upstreams MAY declare an HTTPS `sumdb` origin; verification SHALL work on Python 3.9+ and check `sumdb` origins.
+The host SHALL provide `--container-mirror` `add <profile.json>`, `list`, `remove <name>` and `verify [<name>]` through each wrapper, storing validated, versioned operator profiles on protected native storage on Linux, or under `<host_root>/shared/mirrors` when a macOS (`virtiofs` POSIX `0700`) or Windows (host-NTFS-ACL-verified `drvfs`) host sandbox data root is active. `add` SHALL treat its argument strictly as a profile file path. Go upstreams MAY declare an HTTPS `sumdb` origin; verification SHALL work on Python 3.9+ and check `sumdb` origins.
 
 #### Scenario: Catalog profile
 - **WHEN** the operator passes a bare non-existent name such as `rocky9` to `--container-mirror add`
@@ -30,8 +30,13 @@ The host SHALL provide `--container-mirror` `add <profile.json>`, `list`, `remov
 
 #### Scenario: Windows drive operator profile file
 - **WHEN** the operator invokes `--container-mirror add` through the Windows entry with an explicit Windows drive path or a relative path resolving onto a mounted Windows drive outside the writable workspace, widened worktree, state, and entry mounts
-- **THEN** the command accepts the regular non-symlink file without requiring POSIX mode bits on the Windows drive mount and publishes the validated profile atomically into the protected native library
-- **AND** it still rejects symlink aliases, files overlapping writable mounts, unsafe native Linux paths, and any mirror library path outside protected native storage
+- **THEN** the command accepts the regular non-symlink file without requiring POSIX mode bits on the Windows drive mount and publishes the validated profile atomically into `<host_root>/shared/mirrors` (or protected native storage when no host sandbox root is active)
+- **AND** it still rejects symlink aliases, files overlapping writable mounts, unsafe native Linux paths, and any mirror library path outside protected native storage or the host-verified Windows sandbox root
+
+#### Scenario: Host-backed mirror library survives Podman Machine recreation
+- **WHEN** the operator installs mirror profiles through the macOS or Windows entry, recreates the dedicated `sandboxes` Podman Machine, and runs `--container-mirror list` or starts a mirror-enabled session after setup
+- **THEN** the profiles stored under `<host_root>/shared/mirrors/` remain available across wrappers without reinstalling them
+- **AND** concurrent mirror operations on host shares serialize safely without corrupting profile files
 
 #### Scenario: Repository declares a separate package origin
 - **WHEN** an operator profile declares an additional HTTPS artifact prefix for a repository

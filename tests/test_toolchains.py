@@ -1455,6 +1455,118 @@ class ToolchainTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(common.SetupError):
                 toolchains.base_reference(fake)
 
+    # Host-persisted toolchain recipes & restore (persist-sandbox-data-on-host)
+
+    def test_host_recipe_snapshot_saved_on_add_deleted_on_remove_and_unchanged_on_failure(self):
+        host_root = self.base / 'host-sandboxes'
+        host_root.mkdir(mode=0o700)
+        env = self.env | {'WRAPPER_HOST_SANDBOX_DIR': str(host_root)}
+        recipes = host_root / 'shared' / 'toolchains'
+        # Failed add (bad check command) writes no snapshot.
+        self.engine.check_status = 1
+        bad = self.recipe(name='broken', check=['broken'])
+        with self.assertRaises(common.SetupError):
+            toolchains.add(self.library, bad, env)
+        self.assertFalse((recipes / 'broken.json').exists())
+        self.engine.check_status = 0
+        # Successful add persists canonical schema-2 recipe JSON with mode 0600 (including image-only recipes).
+        archive_recipe = self.recipe(name='java', version='21.0', env={'JAVA_HOME': {'toolchain': ''}},
+                                     archive_bytes=tool_archive(command='java'), check=['java'])
+        toolchains.add(self.library, archive_recipe, env)
+        snapshot = recipes / 'java.json'
+        self.assertTrue(snapshot.is_file())
+        self.assertEqual(snapshot.stat().st_mode & 0o777, 0o600)
+        parsed = json.loads(snapshot.read_text())
+        self.assertEqual(parsed['schema'], 2)
+        self.assertEqual(parsed['name'], 'java')
+        self.assertIn('sources', parsed)
+        # Image-only recipe serializes image references as strings so validate_recipe accepts it cleanly.
+        img_recipe = self.image_recipe(name='db')
+        toolchains.add(self.library, img_recipe, env)
+        img_snapshot = recipes / 'db.json'
+        self.assertTrue(img_snapshot.is_file())
+        toolchains.validate_recipe(json.loads(img_snapshot.read_text()))
+        # Remove deletes the snapshot.
+        toolchains.remove(self.library, 'db', env)
+        self.assertFalse(img_snapshot.exists())
+        toolchains.remove(self.library, 'java', env)
+        self.assertFalse(snapshot.exists())
+
+    def test_restore_dependency_order_single_target_skip_and_missing_local_archive(self):
+        host_root = self.base / 'host-restore'
+        host_root.mkdir(mode=0o700)
+        env = self.env | {'WRAPPER_HOST_SANDBOX_DIR': str(host_root)}
+        # Install java, maven (requires java), and solo (independent).
+        java_recipe = self.recipe(name='java', env={'JAVA_HOME': {'toolchain': ''}},
+                                  archive_bytes=tool_archive(command='java'), check=['java'])
+        maven_recipe = self.recipe(name='maven', requires=['java'], env={},
+                                   archive_bytes=tool_archive(command='mvn'), check=['mvn'])
+        solo_recipe = self.recipe(name='solo', env={},
+                                  archive_bytes=tool_archive(command='solo'), check=['solo'])
+        toolchains.add(self.library, java_recipe, env)
+        toolchains.add(self.library, maven_recipe, env)
+        toolchains.add(self.library, solo_recipe, env)
+        # Simulate fresh Podman Machine: wipe guest library completely.
+        shutil.rmtree(self.library)
+        self.assertFalse(self.library.exists())
+        # Single-target restore of maven restores java first, then maven, and does NOT install solo.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = toolchains.restore(self.library, 'maven', env)
+        self.assertEqual(status, 0)
+        self.assertEqual(sorted(toolchains.installed(self.library)), ['java', 'maven'])
+        self.assertLess(out.getvalue().index('Restored toolchain java'),
+                        out.getvalue().index('Restored toolchain maven'))
+        # Full restore skips already-installed java/maven and installs solo.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = toolchains.restore(self.library, None, env)
+        self.assertEqual(status, 0)
+        self.assertEqual(sorted(toolchains.installed(self.library)), ['java', 'maven', 'solo'])
+        self.assertIn('Skipped toolchain java', out.getvalue())
+        self.assertIn('Restored toolchain solo', out.getvalue())
+        # Missing local archive for java causes java and dependent maven to fail while independent solo still restores.
+        shutil.rmtree(self.library)
+        java_archive = Path(json.loads((host_root / 'shared/toolchains/java.json').read_text())['sources'][0]['archive'])
+        java_archive.unlink()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = toolchains.restore(self.library, None, env)
+        self.assertEqual(status, 1)
+        self.assertEqual(sorted(toolchains.installed(self.library)), ['solo'])
+        self.assertIn('local archive not found', err.getvalue())
+        self.assertIn('required toolchain failed to restore: java', err.getvalue())
+
+    def test_restore_rejects_untrusted_symlink_or_mismatched_saved_recipes(self):
+        host_root = self.base / 'host-bad-recipes'
+        recipes = host_root / 'shared' / 'toolchains'
+        recipes.mkdir(mode=0o700, parents=True)
+        env = self.env | {'WRAPPER_HOST_SANDBOX_DIR': str(host_root)}
+        # Empty directory reports no saved recipes cleanly; named request fails.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(toolchains.restore(self.library, None, env), 0)
+        self.assertIn('No saved toolchain recipes', out.getvalue())
+        with self.assertRaisesRegex(common.SetupError, 'saved toolchain recipe is not found'):
+            toolchains.restore(self.library, 'missing', env)
+        # Filename mismatch rejected before any fetch.
+        good_data = {'schema': 2, 'name': 'realname', 'version': '1.0',
+                     'sources': [{'url': 'https://example.test/a.tar', 'sha256': 'a' * 64}],
+                     'check': ['tool'], 'default': False}
+        bad_file = recipes / 'othername.json'
+        bad_file.write_text(json.dumps(good_data))
+        bad_file.chmod(0o600)
+        with self.assertRaisesRegex(common.SetupError, 'does not match its name'):
+            toolchains.restore(self.library, None, env)
+        bad_file.unlink()
+        # Symlinked recipe file rejected before any fetch.
+        outside = self.base / 'outside-recipe.json'
+        outside.write_text(json.dumps(good_data))
+        outside.chmod(0o600)
+        (recipes / 'realname.json').symlink_to(outside)
+        with self.assertRaisesRegex(common.SetupError, 'regular file'):
+            toolchains.restore(self.library, None, env)
+
 
 if __name__ == '__main__':
     unittest.main()

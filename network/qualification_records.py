@@ -65,6 +65,10 @@ STALE = ('missing or stale qualification for the current host, engine, code, pol
          'or agent budgets/lifetime; rerun --container-qualify or --container-setup')
 
 
+class MissingReport(PolicyError):
+    """No report exists for this identity in the protected store."""
+
+
 def expected_checks(provider, engine=False, *, mirror=False):
     return list(CHECKS + (PROVIDER_CHECKS if provider else ()) + (MIRROR_CHECKS if provider or mirror else ())
                 + (ENGINE_CHECKS if engine else ()))
@@ -279,21 +283,28 @@ def validate_report(value, identity):
     return value
 
 
-def report_path(root, identity, writable, missing=None):
-    directory = Path(root) / 'qualification'
+def report_directory(root, writable, *, create=False):
+    directory = trusted_path(root, writable, directory=True) / 'qualification'
     if directory.is_symlink():
         raise PolicyError('qualification directory cannot be a symlink')
+    if create:
+        directory.mkdir(mode=0o700, exist_ok=True)
+    elif not directory.exists():
+        raise MissingReport(STALE)
     directory = trusted_path(directory, writable, directory=True)
-    path = directory / (digest(canonical(identity)) + '.json')
-    if path.is_symlink():
-        raise PolicyError('qualification report cannot be a symlink')
-    if missing and not path.exists():
-        raise PolicyError(missing)
-    return trusted_path(path, writable)
+    if directory.stat().st_mode & 0o077 or directory.stat().st_uid != os.getuid():
+        raise PolicyError('qualification directory must be private and caller-owned')
+    return directory
 
 
 def read(root, identity, writable):
-    path = report_path(root, identity, writable, missing=STALE)
+    directory = report_directory(root, writable)
+    path = directory / (digest(canonical(identity)) + '.json')
+    if path.is_symlink():
+        raise PolicyError('qualification report cannot be a symlink')
+    if not path.exists():
+        raise MissingReport(STALE)
+    path = trusted_path(path, writable)
     if path.stat().st_mode & 0o077 or path.stat().st_uid != os.getuid():
         raise PolicyError('qualification report must be private and caller-owned')
     with path.open('rb') as source:
@@ -301,15 +312,7 @@ def read(root, identity, writable):
 
 
 def publish(root, identity, reusable, writable, engine_cgroup=None):
-    root = trusted_path(root, writable, directory=True)
-    directory = Path(root) / 'qualification'
-    if directory.is_symlink():
-        raise PolicyError('qualification directory cannot be a symlink')
-    if not directory.exists() and not directory.is_symlink():
-        directory.mkdir(mode=0o700, exist_ok=True)
-    trusted_path(directory, writable, directory=True)
-    if directory.stat().st_mode & 0o077 or directory.stat().st_uid != os.getuid():
-        raise PolicyError('qualification directory must be private and caller-owned')
+    directory = report_directory(root, writable, create=True)
     value = dict(schema=1, identity=identity, fingerprint=digest(canonical(identity)),
                  measured_at=datetime.now(timezone.utc).isoformat(timespec='seconds'),
                  checks={name: 'passed' for name in expected_checks(identity['mode'] == 'provider',

@@ -474,7 +474,7 @@ Restricted preparation SHALL require Linux x86_64 or a native Linux aarch64 Podm
 - **AND** host-side platform claims or emulated x86_64 binaries cannot satisfy the native architecture check
 
 ### Requirement: Credential-free local enforcement qualification
-`--container-qualify` SHALL run a bounded credential-free gate through the production launch and guard path and SHALL write a protected report. The qualified code identity SHALL include the shared launcher core and the agent launcher part. Required denial checks SHALL have positive controls or show enforcing syscall rejection. Missing fixtures, unrelated connectivity failure, skipped checks and unavailable transport evidence SHALL fail qualification.
+`--container-qualify` and a protected managed restricted launch that needs fresh evidence SHALL run a bounded credential-free gate through the production launch and guard path and SHALL write a protected report. The qualified code identity SHALL include the shared launcher core and the agent launcher part. Required denial checks SHALL have positive controls or show enforcing syscall rejection. Missing fixtures, unrelated connectivity failure, skipped checks and unavailable transport evidence SHALL fail qualification.
 
 #### Scenario: Mandatory IP and IPC controls
 - **WHEN** offline, mirror or provider mode is qualified
@@ -492,7 +492,8 @@ Restricted preparation SHALL require Linux x86_64 or a native Linux aarch64 Podm
 
 #### Scenario: Documented requalification triggers
 - **WHEN** the host reboots, or the active SELinux/AppArmor policy cannot be identified
-- **THEN** a reboot requires `--container-qualify` again, and an unidentifiable policy forces full qualification on every launch
+- **THEN** a protected managed launch qualifies on the new boot before application execution, and a direct manual launch requires explicit qualification for that boot
+- **AND** an unidentifiable policy prevents evidence reuse and requires the full gate before restricted application execution
 - **AND** the shipped release acceptance inventory is empty and the gate cannot add entries, so no installation reports release-measured
 
 #### Scenario: Host kernel without IPv6
@@ -548,7 +549,8 @@ All Antigravity-specific values used by the shared network, launcher and setup c
 
 #### Scenario: Profile changed after qualification
 - **WHEN** the installed profile or policy differs from the one recorded in the current report
-- **THEN** ordinary restricted launches are refused with requalification guidance
+- **THEN** a protected managed launch obtains fresh evidence for the effective profile and policy before starting
+- **AND** a direct launch outside managed bootstrap is refused until matching evidence exists
 
 #### Scenario: Obsolete or mistyped launcher fields
 - **WHEN** the profile declares `install.runtime_build`, a relative `native.exec` or a non-boolean `native.exec_tmp`
@@ -725,7 +727,7 @@ The shared launcher core and the agent launcher part SHALL be part of the protec
 
 #### Scenario: Launcher core changed after qualification
 - **WHEN** `launcher/core.sh` or `agent/launcher.sh` differs from the one recorded in the report
-- **THEN** ordinary restricted startup requires requalification
+- **THEN** the existing report cannot authorize the launch and a protected managed launch runs the fixed gate for the updated launcher inputs
 
 ### Requirement: Proxy process budget falls back to the process rlimit
 
