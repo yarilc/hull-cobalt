@@ -1,10 +1,12 @@
 """Strict protected qualification records and immutable enforcement identities."""
+from contextlib import contextmanager
 import hashlib
 import inspect
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import tempfile
 from datetime import datetime, timezone
 
@@ -117,6 +119,22 @@ def security_probe_args(profile, token, profile_path, ca_mount, candidate, runti
             '--entrypoint', 'python3', runtime, '-I', '-c', script]
 
 
+@contextmanager
+def security_probe_ca(root, path, selinux, run):
+    """Provide one read-only probe mount for the selected CA bundle."""
+    if not path or not selinux:
+        yield ['--volume', path + ':/qualification-ca:ro'] if path else []
+        return
+    with tempfile.TemporaryDirectory(prefix='.qualification-ca-', dir=root.parent) as directory:
+        stage = Path(directory)
+        run(['chcon', '-t', 'container_file_t', '-l', 's0', '--', stage], timeout=10)
+        bundle = stage / 'ca-bundle.pem'
+        with Path(path).open('rb') as source, bundle.open('xb') as copy:
+            os.fchmod(copy.fileno(), 0o400)
+            shutil.copyfileobj(source, copy)
+        yield ['--volume', str(bundle) + ':/qualification-ca:ro']
+
+
 def evidence_status(value, identity):
     if (type(value) is not dict or set(value) != {'schema', 'fingerprints'} or
             type(value['schema']) is not int or value['schema'] != 1 or
@@ -222,7 +240,6 @@ print(json.dumps({'boot':Path('/proc/sys/kernel/random/boot_id').read_text().str
 'netavark':hashlib.sha256(Path('/qualification-netavark').read_bytes()).hexdigest(),
 'ca':hashlib.sha256(Path('/qualification-ca').read_bytes()).hexdigest() if Path('/qualification-ca').exists() else ''}))
 """
-    ca_mount = ['--volume', ca_path + ':/qualification-ca:ro'] if ca_path else []
     backend_info = host.get('networkBackendInfo')
     if not isinstance(backend_info,dict) or backend_info.get('backend')!='netavark':
         raise PolicyError('unverifiable server Netavark identity')
@@ -230,7 +247,8 @@ print(json.dumps({'boot':Path('/proc/sys/kernel/random/boot_id').read_text().str
     if not isinstance(candidate,str) or not candidate.startswith('/') or any(c in candidate for c in ':,\n\r'):
         raise PolicyError('unverifiable server Netavark path')
     engine_configuration['networkBackendInfo'] = backend_info
-    raw = run(security_probe_args(profile, token, profile_path, ca_mount, candidate, runtime, security_probe))
+    with security_probe_ca(root, ca_path, value['selinux'], run) as ca_mount:
+        raw = run(security_probe_args(profile, token, profile_path, ca_mount, candidate, runtime, security_probe))
     # The IPv6 state is bound into the identity: a host that later boots with the
     # other state needs requalification.
     security = validate_security(decode(raw.encode()), ca_path)
