@@ -2,7 +2,7 @@
 
 The durable contract is [container-setup](../openspec/specs/container-setup/spec.md).
 The shared setup code (`setup/`) comes from `sandbox-container` at tag
-`sandbox-ref-56`. Antigravity values come from `agent/profile.json`. The archived change
+`sandbox-ref-57`. Antigravity values come from `agent/profile.json`. The archived change
 `openspec/changes/archive/<date>-add-container-setup/` retains the design, tasks
 and delta specifications.
 
@@ -305,7 +305,7 @@ verifies reuse after a real 305-second pause without authentication. Rollback
 uses the retained last-working release and its normal qualification checks;
 the previous receiver still has the five-minute inactivity defect.
 
-`sandbox-ref-56` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
+`sandbox-ref-57` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
 Refresh the images and guard together using the new checkout's setup and let
 setup renew qualification before activation.
 
@@ -316,6 +316,11 @@ each ordinary launch rather than unsafe reuse. Missing/stale/unsafe reports and
 unavailable required controls block launch; permissions are not repaired.
 Setup distinguishes `locally-qualified` from an exact `release-measured` record.
 Local success is not a claim about every native distribution, LSM or auth flow.
+
+With host CA trust enabled on SELinux, the confined identity probe reads a
+private, labeled, read-only copy of the selected CA bundle and binds the digest
+of those bytes into the qualification report. Qualification removes the copy
+after the probe, including on failure, and leaves the original bundle untouched.
 
 For restricted launch, setup verifies the selected
 same-host rootless Unix service. `default` derives the socket from the current

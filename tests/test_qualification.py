@@ -398,6 +398,65 @@ class QualificationContracts(unittest.TestCase):
             self.assertIn(value, args)
         self.assertEqual(args[image + 1:], ['-I', '-c', 'print(1)'])
 
+    def test_selinux_security_probe_mounts_a_private_copy_of_the_selected_ca(self):
+        with tempfile.TemporaryDirectory(dir=test_setting('TEST_TMPDIR')) as directory:
+            root = Path(directory) / 'release'
+            root.mkdir()
+            source = root / 'selected-ca.pem'
+            source.write_bytes(b'fixture CA bytes\n')
+            source.chmod(0o600)
+            source_before = source.stat()
+
+            def label(command, *, timeout):
+                self.assertEqual(command[:-1], ['chcon', '-t', 'container_file_t', '-l', 's0', '--'])
+                self.assertEqual(timeout, 10)
+                self.assertEqual(command[-1].parent, root.parent)
+                self.assertEqual(command[-1].stat().st_mode & 0o777, 0o700)
+                self.assertEqual(list(command[-1].iterdir()), [])
+
+            with records.security_probe_ca(root, str(source), True, label) as mount:
+                self.assertEqual(mount[0], '--volume')
+                path, destination, mode = mount[1].split(':')
+                copy = Path(path)
+                self.assertNotEqual(copy, source)
+                self.assertEqual((destination, mode), ('/qualification-ca', 'ro'))
+                self.assertEqual(copy.stat().st_mode & 0o777, 0o400)
+                self.assertEqual(records.digest(copy.read_bytes()), records.digest(source.read_bytes()))
+            self.assertFalse(copy.parent.exists())
+            self.assertEqual(source.read_bytes(), b'fixture CA bytes\n')
+            self.assertEqual(source.stat().st_mode, source_before.st_mode)
+
+    def test_security_probe_omits_ca_staging_when_disabled_or_without_selinux(self):
+        def unexpected_command(*args, **kwargs):
+            self.fail('unexpected CA staging command')
+
+        with records.security_probe_ca(ROOT, '', True, unexpected_command) as mount:
+            self.assertEqual(mount, [])
+        with records.security_probe_ca(ROOT, '/selected-ca.pem', False, unexpected_command) as mount:
+            self.assertEqual(mount, ['--volume', '/selected-ca.pem:/qualification-ca:ro'])
+
+    def test_selinux_security_probe_cleans_ca_stage_after_label_or_probe_failure(self):
+        with tempfile.TemporaryDirectory(dir=test_setting('TEST_TMPDIR')) as directory:
+            root = Path(directory) / 'release'
+            root.mkdir()
+            source = root / 'selected-ca.pem'
+            source.write_bytes(b'fixture CA bytes\n')
+            for failure in ('label', 'probe'):
+                with self.subTest(failure=failure):
+                    stages = []
+
+                    def label(command, *, timeout):
+                        stages.append(command[-1])
+                        if failure == 'label':
+                            raise qualify.GateError('test label refusal')
+
+                    with self.assertRaisesRegex(qualify.GateError, 'test ' + failure + ' refusal'):
+                        with records.security_probe_ca(root, str(source), True, label):
+                            self.assertEqual(failure, 'probe')
+                            raise qualify.GateError('test probe refusal')
+                    self.assertEqual(len(stages), 1)
+                    self.assertFalse(stages[0].exists())
+
     def test_gate_containers_mask_engine_default_secrets(self):
         args = qualify.Gate({}).common('image', 'network')
         index = args.index('type=tmpfs,destination=/run/secrets,ro=true')

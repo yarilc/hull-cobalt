@@ -15,8 +15,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-REFERENCE_TAG = 'sandbox-ref-56'
-REFERENCE_COMMIT = 'f364e6913959053be1238eef54938b0b708aeb15'
+REFERENCE_TAG = 'sandbox-ref-57'
+REFERENCE_COMMIT = 'f09d90b3e4d3a397a811429db69a77bbf476b805'
 SIBLING = ROOT.parent / 'sandbox-container'
 # Shared directories whose complete file set is fixed by the manifest.
 CLOSED_DIRECTORIES = ('launcher', 'network', 'setup')
@@ -64,7 +64,7 @@ MANIFEST = {
     'network/qualification_peer.py': '6adf4606344265844234b61fd53073f4f968cd59fa12da1996a6386bc2b0e5b0',
     'network/qualification_probe.py': '3fd24667020e1528eb6f4730752737a8db5aca00ed1a242cf67be39ce86c1cf3',
     'network/qualification_proxy.py': '0fa0a98eb36a56c0fb234b7b01def025f6a38caf789fe5488dc8a1eec1511e92',
-    'network/qualification_records.py': 'adddc36e17d6366e6874abbec4a2ba31d7fd17b6b2b3a44f87a61efe721078d8',
+    'network/qualification_records.py': '5152dbfcb97018fc958d3c064a5014e8b2280a1fac61b6ee5d2aa6f7bd8d5637',
     'network/qualification_runtime.py': 'fd4e0702fa816f9598a7c379a0c8563c14eed1488d1a8321ea4b72ee8b792fa1',
     'network/qualify.py': '6f3616891e123fc4660f312226ac80bba656d4e7ff03a312477ece6d14761b66',
     'network/relay.py': 'bdc45050c39dbe999264e126360dfe8213632a4f69bcff69af312ccad5cc5e9e',
@@ -111,7 +111,7 @@ MANIFEST = {
     'tests/test_network_feasibility.py': '9d17c308598e4c51739f9a9b4f171b59d521acf19acd109fa2fdcab64fe0b1c7',
     'tests/test_network_policy.py': '420630a7d741e9bab56b4f36fe6355695950b8dedecd6971198793fde7465519',
     'tests/test_platform.py': '3ba44f1d77b50fbcff62d584bf07995b2662e10b7350f1c3fe0066314865cf5f',
-    'tests/test_qualification.py': 'a55e44845afff9f5c520bbe77e531851c49796b27d41b8214c0eae9a11bfe0a8',
+    'tests/test_qualification.py': '8b53c182a09696fd752208b71e84dd3bc96ebe59d4075f503ff668183ff2d8d3',
     'tests/test_session.py': '8367352f0840f390287fb9a3397d706f42af58984009f05ff56983e7017ed38f',
     'tests/test_setup.py': 'ca892560c975ac36102347a8ea50d66a732b8f50c35a32d071e6381b62bfb21f',
     'tests/test_tls_client_hello.py': '7d8f889af0c4a8f6d40038bdbda915f3afa3adc08c47b5506a02180b595b7ccc',

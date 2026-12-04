@@ -1,5 +1,39 @@
 # Validation record
 
+## Adoption of `sandbox-ref-57` (2026-12-04)
+
+Propagated `sandbox-ref-56 -> sandbox-ref-57` at
+`f09d90b3e4d3a397a811429db69a77bbf476b805`. The two shared files,
+`network/qualification_records.py` and `tests/test_qualification.py`, match the
+reference tag byte for byte. The reference manifest moved to the new tag and
+the README was regenerated. The
+[reference release record](../../sandbox-container/docs/validation.md#release-sandbox-ref-57-2026-12-04)
+covers the three shared CA regression cases and the reference wrapper smoke
+test with imported host CAs on the enforcing Apple Silicon Podman Machine.
+
+The adoption checklist came from
+`python3 -I ../sandbox-container/tools/propagate.py --checklist . sandbox-ref-56 sandbox-ref-57`.
+The checklist map `tools/test-areas.json` has SHA-256
+`f124dcd8048337ee3be59f9bd09a2c22206f56bb2c7fb809929868ab1091155b`.
+The session used Linux aarch64 `7.2.11-300.fc45.aarch64`, Python 3.11.2,
+and Podman 4.3.1.
+
+| Check | Result |
+| --- | --- |
+| `python3 -B -m unittest -q tests.test_reference_copy tests.test_alignment tests.test_agent_profile tests.test_network_runtime.NetworkRuntimeInstallation` with private workspace scratch storage | 48 passed, including tagged file identity and installed qualification inventory. |
+| `python3 -B -m unittest -q tests.test_qualification -k security_probe` | Four probe tests passed, including private staging and cleanup after label or probe failure. |
+| `python3 -B -` with a disposable fingerprint harness | Six identity cases and four failure-cleanup cases passed across `google-account` and `gemini-api`. The real fingerprint code used Antigravity's policy with simulated engine replies. It recorded the digest from the read-only CA mount, omitted the mount when trust was disabled, and removed the staged copy after success, label failure, and probe failure. The harness also exercised the read-only mount on engines without SELinux. |
+| `bash tests/run-runtime.sh --qualification` | Unavailable. The initial local `podman info` returned exit 125 with `operation not permitted` before the runner could check images or start tests. No session engine endpoint was configured. |
+| `tools/render_docs.py --check`, `git diff --check`, and `openspec validate adopt-sandbox-ref-57 --type change --strict` | Passed. |
+
+### Follow-up after closure
+
+- Repeat Antigravity setup with host CA import enabled and verify a cold managed
+  launch on the enforcing Apple Silicon Podman Machine that showed
+  `PermissionError` on `sandbox-ref-56`.
+- Run `bash tools/adoption-run.sh ../antigravity-container sandbox-ref-56 sandbox-ref-57`
+  from the reference checkout on WSL or native Linux with the prepared images.
+
 ## Adoption of `sandbox-ref-56` (2026-12-04)
 
 The propagation tool updated 24 shared files and added
