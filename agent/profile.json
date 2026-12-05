@@ -6,6 +6,7 @@
   "env_prefix": "ANTIGRAVITY_CONTAINER",
   "label_namespace": "io.antigravity-container",
   "identifiers": ["antigravity", "agy", "gemini"],
+  "harness": {"name": "Google Antigravity", "vendor": "Google"},
   "images": {
     "agent": "localhost/antigravity-cli",
     "proxy": "localhost/antigravity-egress",
