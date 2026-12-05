@@ -1,5 +1,45 @@
 # Validation record
 
+## Adoption of `sandbox-ref-58` (2026-12-05)
+
+Adopted `sandbox-container` tag `sandbox-ref-58` at
+`f5385e6298e5230e365391285e6444a7a6636132` from `sandbox-ref-57`.
+The manifest now pins eight updated shared files in the launcher, setup,
+budget verification and fixture tests. The adoption regenerated the README and four guides
+and updated Antigravity's setup documentation and wrapper-owned tests.
+The shared fixture results are in the [reference release record](../../sandbox-container/docs/validation.md#release-sandbox-ref-58-2026-12-05).
+
+The propagation checklist used map SHA-256
+`f124dcd8048337ee3be59f9bd09a2c22206f56bb2c7fb809929868ab1091155b`.
+Host checks used Linux aarch64, Python 3.11.2, Podman client 4.3.1 and separate
+private workspace scratch directories. Runner attempts stopped before an
+engine started.
+
+| Check | Result |
+| --- | --- |
+| `python3 -B -m unittest tests.test_reference_copy tests.test_alignment tests.test_agent_profile` | 47 passed with private `SANDBOX_TEST_TMPDIR` and `SANDBOX_TEST_STATE_ROOT`. The Bash and PowerShell entries also matched the tag byte for byte. |
+| `python3 -B -m unittest -v tests.test_setup_wrapper` | 14 passed. The mirror questionnaire case hit `PermissionError: [Errno 1] Operation not permitted` while creating an `AF_UNIX` socket. The same test failed at the same operation on `main` (`f1dd452`). |
+| `python3 -B -m unittest -v tests.test_wrapper` | 13 tests. The fake engine advertises amd64 on an aarch64 host, which caused 15 failing cases or subcases on both the adoption and `main`. |
+| Host `tests.test_wrapper` with the fake architecture matched to the host | 13 tests with 10 failing cases or subcases. The remaining cases succeeded. The failures were identical on `main` and came from `AF_UNIX` socket creation denied by the session. |
+| `python3 -IB ../sandbox-container/tools/propagate.py --checklist . sandbox-ref-57 sandbox-ref-58` | Passed. Returned the manifest tests and the five runner modes below. |
+| `bash tests/run-runtime.sh --setup-runtime` | Unavailable. Podman exited 125 before discovery. |
+| `bash tests/run-runtime.sh --qualification` | Unavailable. Podman exited 125 before discovery. |
+| `bash tests/run-runtime.sh --wrapper` | Unavailable in the containerized runner. Podman exited 125 before discovery. See the host wrapper results above. |
+| `bash tests/run-runtime.sh` | Unavailable. Podman exited 125 before discovery. The default agent cgroup and explicit 512-task sandbox / 460-task engine fallback cases await a live run. |
+| `bash tests/run-runtime.sh --network` | Unavailable. Podman exited 125 before discovery. |
+| Static and planning checks | Diff whitespace check, Bash syntax, host Python compilation, parsing with Python 3.9 grammar, tagged render check and strict OpenSpec change validation passed. |
+
+Podman could not start the listed modes because the local client returned `operation not permitted`.
+
+The operator confirmed successful testing of the adopted Antigravity sandbox on 2026-12-05.
+
+Follow-up after closure
+
+- WSL or native Linux. Run `bash tools/adoption-run.sh ../antigravity-container sandbox-ref-57 sandbox-ref-58` from `sandbox-container`. Measure the default engine cgroup and the process rlimit fallback on supported hosts.
+- Apple Silicon. Verify both sizing questionnaires, manual replacement guidance and the private engine limits with an image toolchain.
+- Windows PowerShell 5.1. Verify both WSL setup modes and run `tools/windows-validate.ps1`.
+- The synthetic mirror questionnaire check is pending in an environment that permits Unix sockets.
+
 ## Adoption of `sandbox-ref-57` (2026-12-04)
 
 Propagated `sandbox-ref-56 -> sandbox-ref-57` at

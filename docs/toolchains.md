@@ -109,9 +109,16 @@ antigravity-container --container-shell -c 'podman run --rm --network=none docke
 
 - **Network & isolation:** the engine owns the session's network namespace (`--network=none` in `offline`, confined mirror/proxy in `mirror`/`provider`, normal network in `unrestricted`). In restricted modes the engine pulls nothing. Nested containers see only bind mounts inside the workspace (files created by nested root belong to your host user), the library's read-only image store, and private process/hostname views. Two sessions never share an engine.
 - **Storage lifecycle:** the launcher starts the engine before the session and removes the engine and its ephemeral storage on exit or signal (a subsequent launch cleans up remnants of a `SIGKILL`'d session).
-- **Budgets:** the engine receives the same memory, CPU, and process budgets as the session container (so a session with an engine can use up to twice the configured budget). Under the process rlimit fallback, the engine and its nested containers share one per-engine rlimit set by its first process.
+- **Budgets:** the engine and all its nested containers share a budget derived from the session's configured limits. Subtract 2 CPUs and 2 GiB and round 90% of the task limit down. CPU and memory have preferred minima of 1 CPU and 512 MiB, each capped at the corresponding session limit. The engine has a minimum of 128 tasks, even if the session limit is lower. The launcher prints a warning when a minimum changes a calculated value.
 - **Hardening exceptions:** only the engine container relaxes the standard container policy, strictly as nested rootless Podman requires: `SETUID`, `SETGID`, `SYS_CHROOT` (with `no-new-privileges` kept on), an initial root-in-userns cgroup-delegation step holding `CHOWN` only until it hands off the cgroup subtree (afterwards `CHOWN` stays unreachable in the bounding set), FUSE and TUN devices, unmasked procfs, SELinux labeling disabled (`label = false` in engine `containers.conf`), a derived seccomp profile adding `sethostname` and `setdomainname`, `io.containers.capabilities` declaring those four capabilities, and `--userns=keep-id:uid=1000,gid=1000` (needs 65,535 contiguous subordinate IDs).
 - **Host `/sys` visibility:** because the session joins the engine's network namespace, rootless Podman bind-mounts the host's `/sys` read-only into the session (so `/sys/class/net` lists host interface metadata, while `/proc/net/dev` and the network namespace itself remain loopback-only).
+
+The default session limits of 4 CPUs, 6 GiB, and 1024 tasks yield 2 CPUs,
+4 GiB, and 921 tasks for the engine. A session configured with 8 CPUs,
+12 GiB, and 2048 tasks gives its engine 6 CPUs, 10 GiB, and 1843 tasks.
+The host must delegate the corresponding controller for each cgroup limit.
+When the task limit uses the process rlimit fallback, the engine's first
+process sets the derived limit for the engine and its descendants.
 
 ### Systemd containers and nested limits
 

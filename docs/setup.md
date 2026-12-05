@@ -2,7 +2,7 @@
 
 The durable contract is [container-setup](../openspec/specs/container-setup/spec.md).
 The shared setup code (`setup/`) comes from `sandbox-container` at tag
-`sandbox-ref-57`. Antigravity values come from `agent/profile.json`. The archived change
+`sandbox-ref-58`. Antigravity values come from `agent/profile.json`. The archived change
 `openspec/changes/archive/<date>-add-container-setup/` retains the design, tasks
 and delta specifications.
 
@@ -35,9 +35,9 @@ default.
 
 | Question | Default |
 | --- | --- |
-| Agent memory limit | `4g` |
-| Agent CPU limit | `2` |
-| Agent process limit | `512` |
+| Agent memory limit | `6g` |
+| Agent CPU limit | `4` |
+| Agent process limit | `1024` |
 | Trust a host CA bundle? | `no` |
 | CA bundle file, if trust is enabled | `/etc/ssl/certs/ca-certificates.crt` |
 
@@ -137,8 +137,8 @@ then rerun setup:
   service.
 
 Both setup commands ask for the agent budgets: `Agent memory limit`,
-`Agent CPU limit` and `Agent process limit`. Basic setup proposes `4g`, `2` and
-`512` on every run and keeps the saved session lifetime without asking.
+`Agent CPU limit` and `Agent process limit`. Basic setup proposes `6g`, `4` and
+`1024` on every run and keeps the saved session lifetime without asking.
 Advanced setup asks after the worktree question, proposes the saved values
 (the same defaults on a first run) and also asks `Session lifetime in seconds, 0
 disables` (default `0`). Invalid answers are explained and asked again; `0`,
@@ -148,7 +148,7 @@ supplied by the managed launcher as `ANTIGRAVITY_CONTAINER_MEMORY_LIMIT`,
 `ANTIGRAVITY_CONTAINER_CPU_LIMIT`, `ANTIGRAVITY_CONTAINER_PIDS_LIMIT` and
 `ANTIGRAVITY_CONTAINER_RUN_TIMEOUT` unless those are exported. Smoke and
 qualification use the saved values. To change a budget, rerun setup. Basic
-setup proposes `4g`, `2` and `512` again on every run, so enter a custom value
+setup proposes `6g`, `4` and `1024` again on every run, so enter a custom value
 again or use `--container-advanced-setup`, which proposes the saved values.
 An exported value overrides the saved value for that invocation. A managed
 restricted launch qualifies the effective settings when it needs fresh
@@ -266,7 +266,7 @@ launch name it, and setup continues without asking. Without `pids`, the process
 budget falls back to a per-session process rlimit at the saved value when the
 engine kernel (`podman info --format '{{.Host.Kernel}}'`) is Linux 5.14 or
 later. The plan then prints
-`agent process budget enforced through the process rlimit (512 tasks of the session user, threads included)`,
+`agent process budget enforced through the process rlimit (1024 tasks of the session user, threads included)`,
 and the smoke compares the effective `Max processes` with the saved budget. On
 older or unrecognized kernels the plan line names the reason the fallback was
 not applied. Enforced budgets are still verified exactly, unenforced ones must
@@ -305,7 +305,7 @@ verifies reuse after a real 305-second pause without authentication. Rollback
 uses the retained last-working release and its normal qualification checks;
 the previous receiver still has the five-minute inactivity defect.
 
-`sandbox-ref-57` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
+`sandbox-ref-58` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
 Refresh the images and guard together using the new checkout's setup and let
 setup renew qualification before activation.
 

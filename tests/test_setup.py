@@ -290,14 +290,14 @@ class SetupTests(unittest.TestCase):
                 self.assertEqual(old is not None, saved)
                 self.assertEqual((value['network'], value['auth'], value['yolo']),
                                  ('provider', PROVIDER_METHOD, True))
-                self.assertEqual((value['memory_limit'], value['cpu_limit'], value['pids_limit']), ('4g', '2', '512'))
+                self.assertEqual((value['memory_limit'], value['cpu_limit'], value['pids_limit']), ('6g', '4', '1024'))
                 self.assertEqual(value['run_timeout'], '300' if saved else '0')
                 self.assertEqual(value['worktree'], saved)
                 self.assertEqual(value['ca_bundle'], '/etc/ssl/certs/ca-certificates.crt')
                 self.assertEqual([call.args[0] for call in input.call_args_list], [
-                    'Agent memory limit (integer with k, m or g unit) [4g]: ',
-                    'Agent CPU limit (CPUs, up to 3 decimals) [2]: ',
-                    'Agent process limit [512]: ',
+                    'Agent memory limit (integer with k, m or g unit) [6g]: ',
+                    'Agent CPU limit (CPUs, up to 3 decimals) [4]: ',
+                    'Agent process limit [1024]: ',
                     'Trust a host CA bundle? (yes/no) [no]: ',
                     ('CA bundle file (inside the Linux Podman Machine)' if saved else 'CA bundle file')
                     + ' [/etc/ssl/certs/ca-certificates.crt]: ',
@@ -310,6 +310,35 @@ class SetupTests(unittest.TestCase):
                 setup.planned_paths(value)
         self.assertFalse(Path(value['installation']).exists())
         self.assertFalse(self.calls())
+
+    def test_windows_setup_reports_guest_capacity_and_global_wsl_settings(self):
+        readings = (
+            (12, 'MemTotal:       16777216 kB\nMemFree: 4096 kB\n', '12', '16384.0 MiB'),
+            (OSError('CPU count unavailable'), 'MemTotal: 1048576 kB\n', 'unavailable', '1024.0 MiB'),
+            (8, OSError('meminfo unavailable'), '8', 'unavailable'),
+            (8, 'MemFree: 4096 kB\n', '8', 'unavailable'),
+        )
+        for advanced in (False, True):
+            for cpus, meminfo, expected_cpus, expected_memory in readings:
+                with self.subTest(advanced=advanced, cpus=cpus, memory=meminfo):
+                    output = io.StringIO()
+                    environment = self.env | {'WRAPPER_WINDOWS_SETUP': '1', 'WRAPPER_HOST_CA_TRUST': '0'}
+                    with patch.dict(os.environ, environment, clear=True), \
+                            patch.object(setup.os, 'sysconf', side_effect=[cpus]) as read_cpus, \
+                            patch.object(setup.Path, 'read_text', autospec=True, side_effect=[meminfo]) as read_memory, \
+                            patch.object(setup, 'ask', side_effect=lambda label, default: default), \
+                            patch.object(setup.subprocess, 'run') as command, contextlib.redirect_stdout(output):
+                        setup.resource_and_ca_questions(self.value.copy(), advanced=advanced)
+                    read_cpus.assert_called_once_with('SC_NPROCESSORS_ONLN')
+                    read_memory.assert_called_once_with(Path('/proc/meminfo'), encoding='ascii')
+                    command.assert_not_called()
+                    text = output.getvalue()
+                    self.assertIn(f'Online CPUs: {expected_cpus}, total memory: {expected_memory}.', text)
+                    self.assertLess(text.index('WSL 2 machine resources'), text.index('Agent containers always run'))
+                    self.assertIn('processors and memory', text)
+                    self.assertIn(r'%USERPROFILE%\.wslconfig', text)
+                    self.assertIn('apply to all WSL 2 distributions', text)
+                    self.assertIn('wsl --shutdown stops all running WSL distributions', text)
 
     def test_host_ca_trust_handoff_skips_double_prompt_and_resolves_bundle(self):
         bundle = self.base / 'system-ca.crt'
@@ -574,7 +603,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(output.count('Invalid value: use a positive number of CPUs'), 1)
         self.assertEqual(output.count('Invalid value: use a positive integer process count'), 1)
         self.assertEqual(output.count('Invalid value: use whole seconds'), 1)
-        self.assertIn('Agent memory limit (integer with k, m or g unit) [4g]', output)
+        self.assertIn('Agent memory limit (integer with k, m or g unit) [6g]', output)
         self.assertIn('Session lifetime in seconds, 0 disables [0]', output)
         self.assertIn('do not limit workspace or state storage', output)
         _, release = self.release()
@@ -1757,7 +1786,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
         self.assertEqual(upgraded['schema_version'], common.SCHEMA_VERSION)
         self.assertFalse(set(common.DELEGATION) & set(upgraded))
         self.assertEqual({k: upgraded[k] for k in common.BUDGETS},
-                         dict(memory_limit='4g', cpu_limit='2', pids_limit='512', run_timeout='0'))
+                         dict(memory_limit='6g', cpu_limit='4', pids_limit='1024', run_timeout='0'))
         for data in (legacy | {'memory_limit': '8g'}, legacy | {'unknown': 'x'},
                      {k: v for k, v in legacy.items() if k != 'yolo'}):
             path.write_text(json.dumps(data))
@@ -2111,7 +2140,7 @@ printf 'APP_TTY=%s ARGS=%s\\n' "$terminal" "$*"
                 self.assertNotIn(name('MAINTENANCE'), run.call_args.args[1])
                 self.assertNotIn(CREDENTIAL, run.call_args.args[1])
                 self.assertIn('unrestricted ' + ('1' if trust else '0'), run.call_args.kwargs['input'])
-                self.assertIn(' 4294967296 2000000000 512 cpu,memory,pids cgroup systemd <<', run.call_args.kwargs['input'])
+                self.assertIn(' 6442450944 4000000000 1024 cpu,memory,pids cgroup systemd <<', run.call_args.kwargs['input'])
                 workspace = Path(run.call_args.kwargs['cwd'])
                 self.assertNotEqual(workspace, Path.cwd())
                 self.assertFalse(workspace.exists())
@@ -2653,7 +2682,7 @@ exec python3 -c 'import os,signal; print(os.getpid(),flush=True); signal.pause()
         self.assertEqual(seeded_basic['config_dir'], '')
         self.assertTrue(seeded_basic['worktree'])
         self.assertEqual(seeded_basic['run_timeout'], '3600')
-        self.assertEqual(seeded_basic['memory_limit'], '4g')
+        self.assertEqual(seeded_basic['memory_limit'], '6g')
         self.assertFalse((host_root / PROFILE.name / 'state').exists())
         # Advanced setup proposes saved memory_limit='8g' and isolated path from preferences.json.
         with patch.dict(os.environ, env, clear=True), \

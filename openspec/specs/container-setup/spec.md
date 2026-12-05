@@ -400,7 +400,7 @@ Both workflows SHALL validate the budget answers using the launcher's rules and 
 
 #### Scenario: First setup accepts defaults
 - **WHEN** a fresh installation uses the defaults in either workflow
-- **THEN** it records memory `4g`, CPU `2`, processes `512` and lifetime `0`
+- **THEN** it records memory `6g`, CPU `4`, processes `1024` and lifetime `0`
 - **AND** it lists them in the plan
 
 #### Scenario: Invalid answer is asked again
@@ -410,7 +410,7 @@ Both workflows SHALL validate the budget answers using the launcher's rules and 
 #### Scenario: Rerun proposes saved values
 - **WHEN** an installation has saved memory `8g` and lifetime `3600`
 - **THEN** advanced setup offers both saved values
-- **AND** basic setup offers memory `4g` and carries forward lifetime `3600` without a question
+- **AND** basic setup offers memory `6g` and carries forward lifetime `3600` without a question
 
 ### Requirement: Saved budgets govern managed launches and verification
 The managed launcher SHALL supply the saved budgets and lifetime through `ANTIGRAVITY_CONTAINER_MEMORY_LIMIT`, `ANTIGRAVITY_CONTAINER_CPU_LIMIT`, `ANTIGRAVITY_CONTAINER_PIDS_LIMIT` and `ANTIGRAVITY_CONTAINER_RUN_TIMEOUT` when these are absent from the launch environment. An explicitly present variable SHALL take precedence. Setup smoke and qualification SHALL use the saved values for every budget the engine can enforce, through its cgroup controller or the process rlimit fallback.
@@ -641,7 +641,7 @@ When the verified engine reports SELinux enabled, guided setup SHALL list in its
 - **THEN** no operator workspace or project directory is listed or labeled
 
 ### Requirement: Basic setup questions and defaults
-Basic setup SHALL ask for the agent memory, CPU and process limits with respective defaults `4g`, `2` and `512`, then ask whether to trust a host CA bundle with default `no`. When trust is enabled, it SHALL ask for a bundle file with default `/etc/ssl/certs/ca-certificates.crt`. These defaults apply on first setup and reruns. When invoked by the macOS or Windows entry with a host-captured CA trust selection from dedicated machine pre-setup, basic setup SHALL apply that selection without asking for host CA trust a second time, resolving the guest's imported system bundle automatically when enabled while still validating that the file is readable before image preparation.
+Basic setup SHALL ask for the agent memory, CPU and process limits with respective defaults `6g`, `4` and `1024`, then ask whether to trust a host CA bundle with default `no`. When trust is enabled, it SHALL ask for a bundle file with default `/etc/ssl/certs/ca-certificates.crt`. These defaults apply on first setup and reruns. When invoked by the macOS or Windows entry with a host-captured CA trust selection from dedicated machine pre-setup, basic setup SHALL apply that selection without asking for host CA trust a second time, resolving the guest's imported system bundle automatically when enabled while still validating that the file is readable before image preparation.
 
 #### Scenario: Effective default answers
 - **WHEN** the user accepts the basic questionnaire defaults

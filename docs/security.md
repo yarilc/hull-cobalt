@@ -63,9 +63,9 @@ Every container in every network mode drops all Linux capabilities (`--cap-drop=
 
 | Variable | Default | Accepted values |
 | --- | --- | --- |
-| `ANTIGRAVITY_CONTAINER_MEMORY_LIMIT` | `4g` | Positive integer with unit `k`, `m`, or `g` |
-| `ANTIGRAVITY_CONTAINER_CPU_LIMIT` | `2` | Positive number of CPUs (up to 3 decimals) |
-| `ANTIGRAVITY_CONTAINER_PIDS_LIMIT` | `512` | Positive integer up to `4194304` |
+| `ANTIGRAVITY_CONTAINER_MEMORY_LIMIT` | `6g` | Positive integer with unit `k`, `m`, or `g` |
+| `ANTIGRAVITY_CONTAINER_CPU_LIMIT` | `4` | Positive number of CPUs (up to 3 decimals) |
+| `ANTIGRAVITY_CONTAINER_PIDS_LIMIT` | `1024` | Positive integer up to `4194304` |
 | `ANTIGRAVITY_CONTAINER_RUN_TIMEOUT` | `0` (disabled) | Whole seconds of container lifetime |
 
 - **Strict validation and qualification:** budgets must use an accepted value from the table. `--container-setup` saves your chosen values. A restricted managed launch qualifies an exported override before starting the application when current evidence is missing.

@@ -359,18 +359,9 @@ def init_machine(name, config, host_home, env):
         fail(f'Failed to initialize Podman Machine {name}' + (f': {detail}' if detail else '.'))
 
 
-def set_machine(name, env, *, cpus=None, memory_mib=None, import_native_ca=None):
+def set_machine_ca_import(name, env, enabled):
     validate_machine_name(name)
-    cmd = ['machine', 'set']
-    if cpus is not None:
-        cmd.extend(['--cpus', str(cpus)])
-    if memory_mib is not None:
-        cmd.extend(['--memory', str(memory_mib)])
-    if import_native_ca is not None:
-        cmd.append('--import-native-ca=' + ('true' if import_native_ca else 'false'))
-    if len(cmd) == 2:
-        return
-    cmd.append(name)
+    cmd = ['machine', 'set', '--import-native-ca=' + ('true' if enabled else 'false'), name]
     result = run_podman(cmd, env, timeout=60)
     if result.returncode != 0:
         _check_import_ca_unsupported(result.stderr)
@@ -580,50 +571,47 @@ def _prompt_extra_volumes(ask_fn, current, *, print_fn=print):
             print_fn(str(error))
 
 
-def _inspected_resources(info):
-    resources = info.get('Resources') if isinstance(info, dict) else None
+def _setup_machine_resources(name, env):
+    info = inspect_machine_raw(name, env)
+    if info is None:
+        fail(f'Cannot inspect Podman Machine {name}.')
+    if info.get('Rootful') is not False:
+        fail(f'Podman Machine {name} must use rootless Podman.')
+    resources = info.get('Resources')
     if not isinstance(resources, dict):
-        return None, None, None
-    cpus = resources.get('CPUs') if type(resources.get('CPUs')) is int else None
-    memory = resources.get('Memory') if type(resources.get('Memory')) is int else None
-    disk = resources.get('DiskSize') if type(resources.get('DiskSize')) is int else None
-    return cpus, memory, disk
+        fail(f'Cannot read the CPU and memory settings of Podman Machine {name}.')
+    cpus, memory, disk = resources.get('CPUs'), resources.get('Memory'), resources.get('DiskSize')
+    if type(cpus) is not int or not 1 <= cpus <= 64 or type(memory) is not int or not 1024 <= memory <= 1048576:
+        fail(f'Cannot read supported CPU and memory settings for Podman Machine {name}.')
+    return cpus, memory, disk if type(disk) is int else None
 
 
 def prepare_machine_for_setup(name, host_home, env, *, advanced, known_hosts_path,
                               ask_fn, yes_fn, print_fn=print):
     validate_machine_name(name)
     with lifecycle_lock(host_home, name):
-        check_no_other_running(name, env)
-    saved = load_config(host_home)
+        target = check_no_other_running(name, env)
+        live_resources = _setup_machine_resources(name, env) if target is not None else None
+        saved = load_config(host_home)
     same_saved = saved if (saved and saved['machine'] == name) else None
     base = dict(same_saved) if same_saved else default_config(name)
-
-    if not advanced:
-        default_ca = same_saved['import_native_ca'] if same_saved else False
-        import_ca = yes_fn('Import macOS host CA certificates into the dedicated Podman Machine?', default_ca)
-        desired = validate_config({**base, 'machine': name, 'import_native_ca': bool(import_ca)})
-    else:
-        host_ram = host_memory_mib()
-        max_mem = max(MIN_MEMORY_MIB, host_ram - 1024) if (host_ram and host_ram > MIN_MEMORY_MIB + 1024) else 1048576
-        print_fn(f'Dedicated macOS Podman Machine ({name}) settings (baseline mounts: /Users, /Volumes):')
-        cpus = _prompt_int(ask_fn, 'Podman Machine CPUs', base['cpus'], 1, 64, print_fn=print_fn)
-        memory_mib = _prompt_int(ask_fn, 'Podman Machine memory in MiB', base['memory_mib'], 1024, max_mem,
-                                 print_fn=print_fn)
-        disk_size_gib = _prompt_int(ask_fn, 'Podman Machine disk size in GiB', base['disk_size_gib'], 10, 4096,
-                                    print_fn=print_fn)
-        extra_volumes = _prompt_extra_volumes(ask_fn, base['extra_volumes'], print_fn=print_fn)
-        import_ca = yes_fn('Import macOS host CA certificates into the dedicated Podman Machine?',
-                           base['import_native_ca'])
-        desired = validate_config({
-            'schema_version': SCHEMA_VERSION,
-            'machine': name,
-            'import_native_ca': bool(import_ca),
-            'cpus': cpus,
-            'memory_mib': memory_mib,
-            'disk_size_gib': disk_size_gib,
-            'extra_volumes': extra_volumes,
-        })
+    host_ram = host_memory_mib()
+    max_mem = min(1048576, host_ram - 1024) if host_ram and host_ram > MIN_MEMORY_MIB + 1024 else 1048576
+    if live_resources is not None:
+        base['cpus'], base['memory_mib'], _ = live_resources
+        max_mem = max(max_mem, base['memory_mib'])
+    print_fn(f'Dedicated macOS Podman Machine ({name}) settings (baseline mounts: /Users, /Volumes):')
+    desired = dict(base)
+    desired['cpus'] = _prompt_int(ask_fn, 'Podman Machine CPUs', base['cpus'], 1, 64, print_fn=print_fn)
+    desired['memory_mib'] = _prompt_int(ask_fn, 'Podman Machine memory in MiB', base['memory_mib'], 1024, max_mem,
+                                       print_fn=print_fn)
+    if advanced:
+        desired['disk_size_gib'] = _prompt_int(ask_fn, 'Podman Machine disk size in GiB', base['disk_size_gib'],
+                                              10, 4096, print_fn=print_fn)
+        desired['extra_volumes'] = _prompt_extra_volumes(ask_fn, base['extra_volumes'], print_fn=print_fn)
+    desired['import_native_ca'] = yes_fn('Import macOS host CA certificates into the dedicated Podman Machine?',
+                                         base['import_native_ca'])
+    desired = validate_config(desired)
 
     # Inspect current machine state before deciding whether recreation needs confirmation.
     recreate_confirmed = False
@@ -638,23 +626,20 @@ def prepare_machine_for_setup(name, host_home, env, *, advanced, known_hosts_pat
                 save_config(host_home, desired)
                 return desired
 
-            info = inspect_machine_raw(name, env)
-            if info is None:
-                fail(f'Cannot inspect Podman Machine {name}.')
-            if info.get('Rootful') is not False:
-                fail(f'Podman Machine {name} must use rootless Podman.')
-            cur_cpus, cur_mem, cur_disk = _inspected_resources(info)
-            ref_cpus = cur_cpus if cur_cpus is not None else (same_saved['cpus'] if same_saved else desired['cpus'])
-            ref_mem = cur_mem if cur_mem is not None else (same_saved['memory_mib'] if same_saved else desired['memory_mib'])
+            ref_cpus, ref_mem, cur_disk = _setup_machine_resources(name, env)
+            if (desired['cpus'], desired['memory_mib']) != (ref_cpus, ref_mem):
+                option = '--container-advanced-setup' if advanced else '--container-setup'
+                fail(f'Podman Machine {name} has {ref_cpus} CPUs and {ref_mem} MiB RAM. '
+                     f'You requested {desired["cpus"]} CPUs and {desired["memory_mib"]} MiB RAM. '
+                     f'Close active wrapper sessions and run `podman machine stop {name}` if it is running. '
+                     f'Remove it with `podman machine rm {name}`, then rerun {option}. '
+                     'Removing the machine deletes its guest-resident releases, images, toolchains and data.')
             ref_disk = cur_disk if cur_disk is not None else (same_saved['disk_size_gib'] if same_saved else desired['disk_size_gib'])
             ref_volumes = same_saved['extra_volumes'] if same_saved else []
             ref_ca = same_saved['import_native_ca'] if same_saved else False
 
             needs_recreate = advanced and (desired['disk_size_gib'] != ref_disk or desired['extra_volumes'] != ref_volumes)
-            set_cpus = desired['cpus'] if desired['cpus'] != ref_cpus else None
-            set_mem = desired['memory_mib'] if desired['memory_mib'] != ref_mem else None
-            set_ca = desired['import_native_ca'] if desired['import_native_ca'] != ref_ca else None
-            needs_set = (set_cpus is not None) or (set_mem is not None) or (set_ca is not None)
+            needs_set = desired['import_native_ca'] != ref_ca
 
             if not needs_recreate and not needs_set:
                 if same_saved is None or same_saved != desired:
@@ -679,7 +664,7 @@ def prepare_machine_for_setup(name, host_home, env, *, advanced, known_hosts_pat
             else:
                 if target.get('Running'):
                     stop_machine(name, env)
-                set_machine(name, env, cpus=set_cpus, memory_mib=set_mem, import_native_ca=set_ca)
+                set_machine_ca_import(name, env, desired['import_native_ca'])
                 save_config(host_home, desired)
                 return desired
 

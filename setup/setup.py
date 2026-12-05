@@ -351,7 +351,32 @@ def system_ca_bundle():
     return SYSTEM_CA_BUNDLES[0]
 
 
+def report_wsl_machine_resources():
+    cpu_count = 0
+    try:
+        cpu_count = os.sysconf('SC_NPROCESSORS_ONLN')
+    except (OSError, ValueError):
+        pass
+
+    memory = 'unavailable'
+    try:
+        meminfo = Path('/proc/meminfo').read_text(encoding='ascii')
+        total = re.search(r'^MemTotal:[ \t]+([1-9][0-9]*)[ \t]+kB$', meminfo, re.MULTILINE)
+        if total:
+            memory = f'{int(total[1]) / 1024:.1f} MiB'
+    except (OSError, ValueError):
+        pass
+
+    print(f'WSL 2 machine resources. Online CPUs: {cpu_count if cpu_count > 0 else "unavailable"}, '
+          f'total memory: {memory}.')
+    print('Set processors and memory in Windows WSL Settings or in the [wsl2] section of '
+          r'%USERPROFILE%\.wslconfig. These settings apply to all WSL 2 distributions.')
+    print('After changing the settings, restart WSL. Running wsl --shutdown stops all running WSL distributions.')
+
+
 def resource_and_ca_questions(value, *, advanced):
+    if windows_entry():
+        report_wsl_machine_resources()
     print('Agent containers always run with memory, CPU and process budgets; they do not limit workspace or state storage.')
     print('Managed launches use these values unless overridden by an exported variable.')
     print('A restricted managed launch qualifies its effective settings when needed.')

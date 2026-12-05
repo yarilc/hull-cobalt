@@ -471,7 +471,7 @@ print('EFFECTIVE_HARDENING_OK')
 CHECK
 git --version >/dev/null && openspec --version >/dev/null && agy --version >/dev/null
 """
-        cases = ((dict(), (4 << 30, 2 * 10**9, 512)),
+        cases = ((dict(), (6 << 30, 4 * 10**9, 1024)),
                  (dict(ANTIGRAVITY_CONTAINER_MEMORY_LIMIT='1536m', ANTIGRAVITY_CONTAINER_CPU_LIMIT='1.5',
                        ANTIGRAVITY_CONTAINER_PIDS_LIMIT='256'), (1536 << 20, 1500000000, 256)))
         for env, expected in cases:
@@ -715,8 +715,8 @@ class SessionEngineTests(unittest.TestCase):
         self.addCleanup(subprocess.run, [sys.executable, '-I', str(ROOT / 'setup/toolchains.py'), 'remove', name],
                         env=self.env, cwd=self.project, capture_output=True, timeout=300)
 
-    def shell(self, script, timeout=180):
-        return subprocess.run([str(WRAPPER), '--container-shell'], cwd=self.project, env=self.env,
+    def shell(self, script, timeout=180, **overrides):
+        return subprocess.run([str(WRAPPER), '--container-shell'], cwd=self.project, env=self.env | overrides,
                               input='set -Eeuo pipefail\n' + script, text=True, capture_output=True, timeout=timeout)
 
     def assert_success(self, result):
@@ -771,9 +771,10 @@ echo ENGINE_SESSION_OK
         start_crowd(self, self.env, 520)
         result = self.shell('test "$(grep "^Max processes" /proc/self/limits | tr -s " " | cut -d" " -f3,4)" = "512 512"\n'
                             'podman run --rm --network=none localhost/sandbox-test-sample:1 true\n'
-                            'echo NESTED_BESIDE_CROWD_OK\n')
+                            'echo NESTED_BESIDE_CROWD_OK\n', ANTIGRAVITY_CONTAINER_PIDS_LIMIT='512')
         self.assert_success(result)
         self.assertIn('NESTED_BESIDE_CROWD_OK', result.stdout)
+        self.assertIn('container engine process budget enforced through the process rlimit (460 tasks', result.stderr)
         self.assertEqual(self.engines(), [])
 
     def test_no_engine_without_library_images(self):

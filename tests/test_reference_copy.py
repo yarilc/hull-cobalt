@@ -15,14 +15,14 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-REFERENCE_TAG = 'sandbox-ref-57'
-REFERENCE_COMMIT = 'f09d90b3e4d3a397a811429db69a77bbf476b805'
+REFERENCE_TAG = 'sandbox-ref-58'
+REFERENCE_COMMIT = 'f5385e6298e5230e365391285e6444a7a6636132'
 SIBLING = ROOT.parent / 'sandbox-container'
 # Shared directories whose complete file set is fixed by the manifest.
 CLOSED_DIRECTORIES = ('launcher', 'network', 'setup')
 SKIPPED_PARTS = ('__pycache__', 'bin')
 MANIFEST = {
-    'launcher/core.sh': 'cb9650dc6e7a0fdce587d5f86a088a97c373af68490237aed0fb6aad4f27e312',
+    'launcher/core.sh': '225e72d25b6500a62ea02d1b2e646331d680abbe5827a52e3e6e2176d80ba060',
     'launcher/engine/.containerignore': '41145317329e25d97b965c86958e771887bf4501b604b1491920ba3e220010f1',
     'launcher/engine/Containerfile': 'd537b5121ef12a442c85da99ce75f915d511de73541a3c3d74346b428575aa58',
     'launcher/engine/cgroup.sh': 'a6848773b126e1a6c01f8008ac51e29b4bda8a8eddef37244ff006a9a0a94d08',
@@ -33,7 +33,7 @@ MANIFEST = {
     'launcher/engine/storage.conf': '79b646bc37a283ced2525bb278deebb0afe664f8fa92ed408c1d66034b2db9d3',
     'launcher/macos/entry.py': '3d24218405d3fecf7b61be3a410d848284ff25498123a68e3f5ddc0331b73425',
     'launcher/macos/guest.py': '185c45b58abe508e55be6db79b32a141f35c5511e29dc96507c317902b08e08b',
-    'launcher/macos/machine.py': '46fbc7406a3eaf3c0f293aa9913552ac80f3e5e36f555cdb1d344092ddc97ca1',
+    'launcher/macos/machine.py': 'c99a71402e5af27699a2b3444730c6cf5b0ee34979d909edf02b3eaa094bb5ad',
     'launcher/windows/bootstrap.sh': '7f90b12123d77a701f2fcd3138a5f9834d77d6c2ad83412e91fa764c8fa64c31',
     'launcher/windows/core.ps1': 'ab1979b8e328894fba2821f2a122adf9f1cf18792203c09f8db9ff2a1fd4ff77',
     'launcher/windows/enter.sh': 'dd0d2d2bca8be8fc79917f0fcc81ec6aff9f44b48bb562fb63eaa959a2026c94',
@@ -43,7 +43,7 @@ MANIFEST = {
     'network/.containerignore': 'e5c672b142190365390c64057071e3701ee78146f800386fb851d646d5a2677f',
     'network/Containerfile': '4c3235e75d686364005c09bad7deee38b3168f29a76c0467fe3153cf10111049',
     'network/README.md': '05728ae77e5c5a38484e58077eb0755e9ec9f9fee98e072ffb4cbfb44d434f46',
-    'network/agent_budgets.py': '96164f336b5a1b90098f00444612f9d45ae8a08c526f46abbfc75d7ac815d435',
+    'network/agent_budgets.py': '316e82ece5e6cd29014fc31b4fd3d693fb91b4fb9ceba00dc462ad75fd7fdb41',
     'network/agent_profile.py': 'b5966fea823594c9f5ed4b0ab42917dccdb0e07903f422456509001a80ace941',
     'network/build-guard.sh': 'd2d0501141ca6209ab483b61a88d405ff31224891fa5aef59f8cc09e29b6e9fa',
     'network/control.py': '48d276b491fe7e9e4fdd41b1622f85d4ea9169891c5a8b6ba195ccd0b1e380c4',
@@ -78,7 +78,7 @@ MANIFEST = {
     'setup/engine.py': 'cd5bb27485b913fe620516c07c0b36cb53883b5dc8d3637df0ab85c9d7278606',
     'setup/launch.py': 'd324f0fff643683eed78f99ea70e0d97bbce31666729da32e83bcd9096af1395',
     'setup/mirrors.py': '8b4a177d42005ae88416061c68a0c4c4f5f6511314522944695b40e85ae90ae4',
-    'setup/setup.py': 'c48f48ea419c4445f537a82de9da6f6d60399edcb48ff9d3260183d6aa0290f0',
+    'setup/setup.py': '87e869c411e004581d125843f97ee406021423ccca008a81833a0e4c10c06eb9',
     'setup/smoke.py': '8b2675e5a817dd0d8c6a6a294c5da589f81b29574f5fc07e78939b5ca9f721d3',
     'setup/toolchains.py': '0a8c81cf9f25f59814603c616c5c6a8df9de6854fd0077ef482f1d422c8bb789',
     'tests/fake_podman.py': '238a44f9da515f1242c1b0af62844659f4cdab9c43f44c41fa0bf1f3a3621f92',
@@ -104,16 +104,16 @@ MANIFEST = {
     'tests/test_dependency_mirror.py': '5e6eac4cd0ce67a9f961922c289fd9838eb0b79573f015a910d5c683a94cc0c4',
     'tests/test_engine.py': '47512b490d5a6f789eb0097cda6590f0a45bd41cc2e0a69262a38f9d42fb8304',
     'tests/test_guard.py': 'a754b73b70c290d3aa5e402d686e76fd81d360ba6c70e0e065543619946da8a4',
-    'tests/test_launcher.py': '96a3e758d9a6206d2895a77f8599ad01358b4ff7cb359e2d4655dba1b9139c35',
-    'tests/test_macos_launcher.py': '8e3892d932de36828dd9d9350d3aa4f02378e9c5a289b4d55347860f69cda007',
+    'tests/test_launcher.py': 'dbf1908f960b2e4a49e41a277423bc1995640b109f27c7b01a7bdcc8b4224647',
+    'tests/test_macos_launcher.py': 'd4ef120a168a6a6c208ac02a1bbc257e38b3c84130c3cb0908321559a70ef1d4',
     'tests/test_mirror_profiles.py': '231d268a01010fd61f94d3b956851d07f37b9f06a0644b022d2d5d634c6494e7',
     'tests/test_mux.py': '2b238c3390f9dca5ba6ab4b78f58495ca0dcf549931ab60da183801aa3fbb5e8',
     'tests/test_network_feasibility.py': '9d17c308598e4c51739f9a9b4f171b59d521acf19acd109fa2fdcab64fe0b1c7',
     'tests/test_network_policy.py': '420630a7d741e9bab56b4f36fe6355695950b8dedecd6971198793fde7465519',
     'tests/test_platform.py': '3ba44f1d77b50fbcff62d584bf07995b2662e10b7350f1c3fe0066314865cf5f',
-    'tests/test_qualification.py': '8b53c182a09696fd752208b71e84dd3bc96ebe59d4075f503ff668183ff2d8d3',
+    'tests/test_qualification.py': '4cb71d3af08c46ff3a802c5900b2f78977826e49d8b81ebccfee0ac76fe348ac',
     'tests/test_session.py': '8367352f0840f390287fb9a3397d706f42af58984009f05ff56983e7017ed38f',
-    'tests/test_setup.py': 'ca892560c975ac36102347a8ea50d66a732b8f50c35a32d071e6381b62bfb21f',
+    'tests/test_setup.py': 'd4cbe942dee970724ab1f9581d4d9f9680c9b959364250f5d23b34910eea1d17',
     'tests/test_tls_client_hello.py': '7d8f889af0c4a8f6d40038bdbda915f3afa3adc08c47b5506a02180b595b7ccc',
     'tests/test_tls_proxy.py': '77f9dda900a8ee28ef76d018d862bd0475193f5b90840fd29005a04fe4403e83',
     'tests/test_toolchains.py': '94b8e5cc7e4ed26e4746603f16b4fa89ec8183a5bd16d939bb3b31cbf9cff0f3',
