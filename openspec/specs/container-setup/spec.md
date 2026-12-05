@@ -7,7 +7,7 @@ Provide an interactive, repeatable host-side procedure that prepares a usable An
 ## Requirements
 
 ### Requirement: Dedicated interactive setup invocation
-`--container-setup` SHALL run basic setup and `--container-advanced-setup` SHALL run advanced setup before ordinary runtime preflight. Each command SHALL require an interactive terminal and SHALL be used alone. Setup SHALL never implicitly start an ordinary `agy` session. Wrapper help SHALL take precedence, describe both commands and remain side effect free.
+`--hull-setup` SHALL run basic setup and `--hull-advanced-setup` SHALL run advanced setup before ordinary runtime preflight. Each command SHALL require an interactive terminal and SHALL be used alone. Setup SHALL never implicitly start an ordinary `agy` session. Wrapper help SHALL take precedence, describe both commands and remain side effect free.
 
 #### Scenario: Setup before runtime configuration exists
 - **WHEN** an interactive user requests either setup command with missing provider settings, no protected installation or an absent image
@@ -29,7 +29,7 @@ Basic setup SHALL select `provider` with a saved `gemini` method, or with `accou
 #### Scenario: First basic setup
 - **WHEN** Antigravity is installed for the first time through basic setup
 - **THEN** setup selects `provider` with the `account` method and the `google-account` profile
-- **AND** it uses the current workspace and shared state at `<host_root>/antigravity-container/config` on a managed Podman Machine or `~/.gemini` on native Linux, with default installation, command and runtime paths
+- **AND** it uses the current workspace and shared state at `<host_root>/hull-cobalt/config` on a managed Podman Machine or `~/.gemini` on native Linux, with default installation, command and runtime paths
 
 #### Scenario: Basic rerun over advanced preferences
 - **WHEN** basic setup reruns over an installation whose saved mode is offline, mirror or unrestricted
@@ -49,9 +49,9 @@ Basic setup SHALL select `provider` with a saved `gemini` method, or with `accou
 
 #### Scenario: State defaults follow the reference
 - **WHEN** the user reviews the state question in advanced setup on a first run
-- **THEN** on macOS and Windows setup proposes `<host_root>/antigravity-container/config` for shared state and `<host_root>/antigravity-container/state` for isolated state
-- **AND** on native Linux it proposes `~/.gemini` and `~/.local/share/antigravity-container/home` respectively
-- **AND** the saved shared choice launches with an empty `ANTIGRAVITY_CONTAINER_STATE_DIR` and the selected `ANTIGRAVITY_CONTAINER_CONFIG_DIR`
+- **THEN** on macOS and Windows setup proposes `<host_root>/hull-cobalt/config` for shared state and `<host_root>/hull-cobalt/state` for isolated state
+- **AND** on native Linux it proposes `~/.gemini` and `~/.local/share/hull-cobalt/home` respectively
+- **AND** the saved shared choice launches with an empty `HULL_COBALT_STATE_DIR` and the selected `HULL_COBALT_CONFIG_DIR`
 
 #### Scenario: Previously saved network mode
 - **WHEN** advanced setup is rerun with a saved configuration, including explicit offline or mirror mode, and a same-host launch service is reachable or can be started
@@ -62,7 +62,7 @@ Basic setup SHALL select `provider` with a saved `gemini` method, or with `accou
 - **THEN** setup asks for the upstream request-visibility acknowledgement unless it is recorded, and proceeds without a provider policy or authentication question
 
 ### Requirement: Optional authority requires deliberate selection
-Advanced setup SHALL explain and require explicit selection of unrestricted networking, permission bypass, worktree-parent exposure and host CA trust. Basic setup SHALL enable Antigravity permission bypass (`ANTIGRAVITY_YOLO`) and SHALL require opt-in for host CA trust. Neither workflow SHALL offer host Podman delegation. Using the host launch service SHALL NOT implicitly grant its socket to the application.
+Advanced setup SHALL explain and require explicit selection of unrestricted networking, permission bypass, worktree-parent exposure and host CA trust. Basic setup SHALL enable Antigravity permission bypass (`HULL_COBALT_YOLO`) and SHALL require opt-in for host CA trust. Neither workflow SHALL offer host Podman delegation. Using the host launch service SHALL NOT implicitly grant its socket to the application.
 
 #### Scenario: Restricted networking and delegation conflict
 - **WHEN** a rerun finds saved preferences that enable delegation, with any network mode
@@ -75,7 +75,7 @@ Advanced setup SHALL explain and require explicit selection of unrestricted netw
 
 #### Scenario: Supported permission bypass
 - **WHEN** basic setup runs for Antigravity
-- **THEN** its plan and saved preferences enable `ANTIGRAVITY_YOLO`, so managed `agy` launches add `--dangerously-skip-permissions`
+- **THEN** its plan and saved preferences enable `HULL_COBALT_YOLO`, so managed `agy` launches add `--dangerously-skip-permissions`
 - **AND** advanced setup asks for permission bypass with the saved choice, or disabled on a first run, as its default
 
 ### Requirement: Installed host prerequisites only
@@ -91,8 +91,8 @@ Setup SHALL check that Podman is installed and the chosen engine supports Linux 
 - **THEN** setup reports that mode as unavailable and does not publish a ready configuration or select unrestricted mode automatically
 
 #### Scenario: Dedicated Podman Machine preparation stays user-scoped
-- **WHEN** macOS or Windows setup initializes or configures the dedicated `sandboxes` Podman Machine
-- **THEN** it uses only the installed user-scoped `podman` CLI and writes shared machine settings under the user's `~/.config/sandboxes/machine.json`
+- **WHEN** macOS or Windows setup initializes or configures the dedicated `hull` Podman Machine
+- **THEN** it uses only the installed user-scoped `podman` CLI and writes shared machine settings under the user's `~/.config/hull/machine.json`
 - **AND** it does not install packages, escalate privileges, edit `~/.config/containers/containers.conf`, or edit `%USERPROFILE%\.wslconfig`
 
 ### Requirement: User-scoped Podman service preparation
@@ -134,7 +134,7 @@ Both workflows SHALL show the effective settings, paths, service changes and ima
 ### Requirement: Protected complete installation
 Setup SHALL prepare all files needed for the selected workflow in a native installation outside writable workspace, worktree-parent and state trees, including the shared launcher core and the agent launcher part. It SHALL validate ownership, ancestor permissions and overlaps, create missing private directories, and refuse unsafe existing paths without recursive permission repair, credential imports, relabeling or added privileges. When a host sandbox data directory is active, setup SHALL allow the wrapper's own state mounts inside `<host_root>/<wrapper>/` and `<host_root>/shared/<shared_dir>` while keeping workspaces outside `<host_root>` and isolating state mounts from `machine.json`, `preferences.json`, `shared/mirrors/`, `shared/toolchains/`, and sibling wrapper directories.
 
-Managed launches SHALL verify the entry script, the launcher core and the agent launcher part as protected files. Setup and its smoke checks SHALL ignore host values of `ANTIGRAVITY_CONTAINER_ENV_VARS` and `ANTIGRAVITY_CONTAINER_READONLY_STATE`.
+Managed launches SHALL verify the entry script, the launcher core and the agent launcher part as protected files. Setup and its smoke checks SHALL ignore host values of `HULL_COBALT_ENV_VARS` and `HULL_COBALT_READONLY_STATE`.
 
 #### Scenario: Checkout on a Windows mount
 - **WHEN** setup runs from a checkout on a permission-emulating Windows filesystem and the user selects a valid native installation
@@ -183,11 +183,11 @@ Setup SHALL prepare the runtime image via the wrapper's build-only command, the 
 #### Scenario: Runtime image built by the wrapper
 
 - **WHEN** setup needs the runtime image
-- **THEN** it runs the wrapper's `--container-build` without agy arguments, so the image carries the current `build-inputs-hash` label
+- **THEN** it runs the wrapper's `--hull-build` without agy arguments, so the image carries the current `build-inputs-hash` label
 
 ### Requirement: Persistent non-secret managed launch preferences
 
-Setup SHALL save schema 3 non-secret preferences with the engine image identity and a managed launcher usable from any workspace without exports. Preferences and launcher code SHALL stay outside application-writable mounts and be validated before use. The launcher SHALL preserve arguments, stdin, terminal handling and the current directory. Direct invocation SHALL accept explicit runtime modes. An unset or empty effective mode SHALL select Antigravity's provider default, which needs the provider settings or gets setup guidance. The saved workspace scope SHALL apply only to session launches: host management commands such as `--container-toolchain` and `--container-mirror` SHALL reach the wrapper with their arguments unchanged.
+Setup SHALL save schema 3 non-secret preferences with the engine image identity and a managed launcher usable from any workspace without exports. Preferences and launcher code SHALL stay outside application-writable mounts and be validated before use. The launcher SHALL preserve arguments, stdin, terminal handling and the current directory. Direct invocation SHALL accept explicit runtime modes. An unset or empty effective mode SHALL select Antigravity's provider default, which needs the provider settings or gets setup guidance. The saved workspace scope SHALL apply only to session launches: host management commands such as `--hull-toolchain` and `--hull-mirror` SHALL reach the wrapper with their arguments unchanged.
 
 #### Scenario: New terminal and workspace
 
@@ -226,7 +226,7 @@ Setup SHALL save schema 3 non-secret preferences with the engine image identity 
 
 #### Scenario: Empty network override is not replaced
 
-- **WHEN** an operator explicitly sets `ANTIGRAVITY_CONTAINER_NETWORK` to an empty value for a managed launch whose saved mode is offline, mirror or unrestricted
+- **WHEN** an operator explicitly sets `HULL_COBALT_NETWORK` to an empty value for a managed launch whose saved mode is offline, mirror or unrestricted
 - **THEN** the empty value overrides the saved mode and the wrapper applies its provider default, with setup guidance when the provider settings are missing
 - **AND** it does not silently restore the saved mode
 
@@ -238,12 +238,12 @@ Setup SHALL save schema 3 non-secret preferences with the engine image identity 
 
 #### Scenario: Toolchain command with the saved worktree scope
 
-- **WHEN** setup saved the worktree scope and the operator runs the managed launcher with `--container-toolchain list`, on Linux or through the Windows entry
+- **WHEN** setup saved the worktree scope and the operator runs the managed launcher with `--hull-toolchain list`, on Linux or through the Windows entry
 - **THEN** the toolchain command lists the library and no session starts
 - **AND** a session started by the same launcher still mounts the parent of the current directory
 
 #### Scenario: Mirror command with the saved worktree scope
-- **WHEN** setup saved the worktree scope and the operator invokes `--container-mirror add` through the managed launcher
+- **WHEN** setup saved the worktree scope and the operator invokes `--hull-mirror add` through the managed launcher
 - **THEN** the management command runs on the host and validates the import against the effective widened workspace and state mounts
 
 ### Requirement: Credential-preserving authentication assistance
@@ -271,7 +271,7 @@ Setup SHALL NOT copy credentials, collect or persist API keys or tokens in setup
 
 #### Scenario: Interactive sign-in postponed from the Windows entry
 - **WHEN** setup started by the Windows entry selects `account`, and basic setup completes, the operator declines the advanced offer or the sign-in session fails
-- **THEN** the next authentication action names `antigravity-container.ps1` with no arguments and no distribution path, and says to sign in inside the interactive session
+- **THEN** the next authentication action names `hull-cobalt.ps1` with no arguments and no distribution path, and says to sign in inside the interactive session
 
 #### Scenario: Mirror mode skips authentication assistance
 - **WHEN** setup prepares a mirror workflow
@@ -413,7 +413,7 @@ Both workflows SHALL validate the budget answers using the launcher's rules and 
 - **AND** basic setup offers memory `6g` and carries forward lifetime `3600` without a question
 
 ### Requirement: Saved budgets govern managed launches and verification
-The managed launcher SHALL supply the saved budgets and lifetime through `ANTIGRAVITY_CONTAINER_MEMORY_LIMIT`, `ANTIGRAVITY_CONTAINER_CPU_LIMIT`, `ANTIGRAVITY_CONTAINER_PIDS_LIMIT` and `ANTIGRAVITY_CONTAINER_RUN_TIMEOUT` when these are absent from the launch environment. An explicitly present variable SHALL take precedence. Setup smoke and qualification SHALL use the saved values for every budget the engine can enforce, through its cgroup controller or the process rlimit fallback.
+The managed launcher SHALL supply the saved budgets and lifetime through `HULL_COBALT_MEMORY_LIMIT`, `HULL_COBALT_CPU_LIMIT`, `HULL_COBALT_PIDS_LIMIT` and `HULL_COBALT_RUN_TIMEOUT` when these are absent from the launch environment. An explicitly present variable SHALL take precedence. Setup smoke and qualification SHALL use the saved values for every budget the engine can enforce, through its cgroup controller or the process rlimit fallback.
 
 #### Scenario: Managed launch uses saved budgets
 - **WHEN** the user launches through the managed command with no budget variables exported
@@ -421,7 +421,7 @@ The managed launcher SHALL supply the saved budgets and lifetime through `ANTIGR
 - **AND** a restricted launch reuses the setup report when it matches the current identity and is reusable, or qualifies the same settings for the current host
 
 #### Scenario: Explicit override differs from qualified values
-- **WHEN** the user exports `ANTIGRAVITY_CONTAINER_MEMORY_LIMIT=16g` for a restricted managed launch qualified with `4g`
+- **WHEN** the user exports `HULL_COBALT_MEMORY_LIMIT=16g` for a restricted managed launch qualified with `4g`
 - **THEN** the managed bootstrap qualifies the effective 16g limit and starts the application only after qualification succeeds
 
 #### Scenario: Smoke verifies saved values
@@ -471,7 +471,7 @@ Setup SHALL check, read-only, whether a same-host Unix launch service answers at
 
 #### Scenario: Host without systemd user manager or service
 - **WHEN** setup runs where no launch service answers and `systemctl --user` is missing or fails, as in a Podman machine distribution on WSL
-- **THEN** basic setup stops with status 1 and names `--container-advanced-setup`, without enabling a service, applying an installation or falling back to unrestricted
+- **THEN** basic setup stops with status 1 and names `--hull-advanced-setup`, without enabling a service, applying an installation or falling back to unrestricted
 - **AND** advanced setup states that offline, mirror and provider networking need a same-host service and that none is available or startable, asks for explicit confirmation of unrestricted networking and saves the local engine as the launch endpoint
 
 #### Scenario: Local endpoint leaves CONTAINER_HOST unset
@@ -511,7 +511,7 @@ Before copying installation inputs into a new release, setup SHALL refuse any in
 When the Windows entry starts setup, setup SHALL omit the shell `PATH` guidance and the managed-command lines for launching and reviewing setup from its plan and summary, and SHALL state that the Windows entry starts sessions. Its pending authentication steps SHALL name `<name>.ps1` and PowerShell's `$env:`, not the managed command. Setup started from a Linux shell SHALL keep that guidance.
 
 #### Scenario: Setup from the Windows entry
-- **WHEN** the user runs `<name>.ps1 --container-setup`, or `--container-install` runs setup from the installed copy
+- **WHEN** the user runs `<name>.ps1 --hull-setup`, or `--hull-install` runs setup from the installed copy
 - **THEN** the setup output contains no `export PATH=` line, no shell startup file and no distribution path of the managed command, and the entry then prints how to start sessions
 
 #### Scenario: Login postponed from the Windows entry
@@ -596,12 +596,12 @@ Every image build context shipped by a release SHALL admit through its `.contain
 #### Scenario: Proxy image build context admits all mirror modules
 - **WHEN** setup builds the egress proxy image from `network/Containerfile`
 - **THEN** `network/.containerignore` admits `Containerfile`, `.containerignore`, and every module named in `COPY` (including `mirror.py`, `mirror_policy.py`, `mirror_cache.py`, and `mirror_metadata.py`)
-- **AND** every local module imported by those proxy files is copied into `/opt/sandbox-egress/`
+- **AND** every local module imported by those proxy files is copied into `/opt/hull-egress/`
 
 #### Scenario: Runtime image includes modules imported by copied egress code
 - **WHEN** the runtime image is built from `Containerfile`
 - **THEN** `.containerignore` admits every file copied by `Containerfile`
-- **AND** `Containerfile` copies `network/revisions.py` alongside `network/relay.py` and `network/mux.py` so `/opt/sandbox-egress/mux.py` resolves its local imports inside the built image
+- **AND** `Containerfile` copies `network/revisions.py` alongside `network/relay.py` and `network/mux.py` so `/opt/hull-egress/mux.py` resolves its local imports inside the built image
 
 #### Scenario: Proxy image reuse invalidates when the build-context allowlist changes
 - **WHEN** `network/.containerignore` differs between the previous release and the candidate release during setup
@@ -667,7 +667,7 @@ When a host sandbox data directory is active, setup SHALL save versioned non-sec
 - **THEN** setup writes `<host_root>/<wrapper>/preferences.json` atomically with `schema_version: 1`, matching `wrapper`, and only non-secret portable settings (omitting guest-local paths, image IDs, and credentials)
 
 #### Scenario: Fresh Podman Machine seeds defaults from host preferences
-- **WHEN** the Podman Machine was recreated so no guest `setup.json` exists, `<host_root>/<wrapper>/preferences.json` exists, and the operator runs `--container-setup` or `--container-advanced-setup`
+- **WHEN** the Podman Machine was recreated so no guest `setup.json` exists, `<host_root>/<wrapper>/preferences.json` exists, and the operator runs `--hull-setup` or `--hull-advanced-setup`
 - **THEN** setup validates `preferences.json`, seeds the questionnaire defaults (including `state_mode` mapping to `<host_root>/<wrapper>/config` or `<host_root>/<wrapper>/state`, `worktree`, `auth`, and saved budgets/lifetime in advanced setup), and neither copies nor imports guest-local credentials
 
 #### Scenario: Malformed or untrusted host preferences refused
@@ -679,11 +679,11 @@ After setup activates a release and finishes re-verification while a host sandbo
 
 #### Scenario: Operator accepts post-setup toolchain restore
 - **WHEN** setup activates a release on a fresh machine while `<host_root>/shared/toolchains/` contains saved recipes absent from the guest library and the operator answers yes
-- **THEN** setup invokes `--container-toolchain restore` using the activated release so missing toolchains are installed in dependency order and verified against the new runtime image
+- **THEN** setup invokes `--hull-toolchain restore` using the activated release so missing toolchains are installed in dependency order and verified against the new runtime image
 
 #### Scenario: Operator declines post-setup toolchain restore
 - **WHEN** saved host toolchain recipes are missing from the guest library and the operator declines the post-setup restore prompt
-- **THEN** setup completes normally, keeps the activated release ready, and prints the `<command> --container-toolchain restore` command for later use
+- **THEN** setup completes normally, keeps the activated release ready, and prints the `<command> --hull-toolchain restore` command for later use
 
 #### Scenario: Restore failure does not roll back the activated sandbox
 - **WHEN** the operator accepts the post-setup restore prompt and one or more saved recipes fail to restore (for example due to a missing local archive or offline failure)

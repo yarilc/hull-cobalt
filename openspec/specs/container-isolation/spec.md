@@ -7,7 +7,7 @@ Drop privileges and bound the resources of every Antigravity session container, 
 ## Requirements
 
 ### Requirement: Sessions have explicit resource budgets
-Every agy and shell container SHALL be created with a memory limit, a CPU limit and a process limit for each budget whose cgroup v2 controller (`memory`, `cpu`, `pids`) the verified rootless engine delegates. The defaults SHALL be 6 GiB memory, 4 CPUs and 1024 processes. `ANTIGRAVITY_CONTAINER_MEMORY_LIMIT`, `ANTIGRAVITY_CONTAINER_CPU_LIMIT` and `ANTIGRAVITY_CONTAINER_PIDS_LIMIT` SHALL override them. Only an unset variable SHALL select its default; no value SHALL disable a budget, and only a missing controller SHALL leave it unenforced.
+Every agy and shell container SHALL be created with a memory limit, a CPU limit and a process limit for each budget whose cgroup v2 controller (`memory`, `cpu`, `pids`) the verified rootless engine delegates. The defaults SHALL be 6 GiB memory, 4 CPUs and 1024 processes. `HULL_COBALT_MEMORY_LIMIT`, `HULL_COBALT_CPU_LIMIT` and `HULL_COBALT_PIDS_LIMIT` SHALL override them. Only an unset variable SHALL select its default; no value SHALL disable a budget, and only a missing controller SHALL leave it unenforced.
 
 #### Scenario: Accepted formats
 - **WHEN** the operator sets a budget variable
@@ -18,7 +18,7 @@ Every agy and shell container SHALL be created with a memory limit, a CPU limit 
 - **THEN** the container is created with 6 GiB memory, 4 CPUs and 1024 processes
 
 #### Scenario: Operator overrides budgets
-- **WHEN** the operator sets `ANTIGRAVITY_CONTAINER_MEMORY_LIMIT=8g`, `ANTIGRAVITY_CONTAINER_CPU_LIMIT=1.5` and `ANTIGRAVITY_CONTAINER_PIDS_LIMIT=1024` on an engine delegating all three controllers
+- **WHEN** the operator sets `HULL_COBALT_MEMORY_LIMIT=8g`, `HULL_COBALT_CPU_LIMIT=1.5` and `HULL_COBALT_PIDS_LIMIT=1024` on an engine delegating all three controllers
 - **THEN** the container is created with exactly those limits
 
 #### Scenario: Invalid or unbounded budget value
@@ -61,8 +61,8 @@ Before starting the application, each launch SHALL inspect the created container
 Wrapper help and `docs/security.md` SHALL document the budget variables with defaults and accepted formats, the lifetime variable, the unsafe-workspace override with the refused directories, and that capabilities are dropped in every mode. They SHALL document the process rlimit fallback, its per-session scope, the condition under which it applies, and that memory and CPU have no fallback. They SHALL state that budgets and tmpfs sizes do not bound workspace or state storage growth. Help SHALL remain free of engine queries and state creation.
 
 #### Scenario: Operator reads wrapper help
-- **WHEN** the operator runs `--container-help`
-- **THEN** the output lists `ANTIGRAVITY_CONTAINER_MEMORY_LIMIT`, `ANTIGRAVITY_CONTAINER_CPU_LIMIT`, `ANTIGRAVITY_CONTAINER_PIDS_LIMIT`, `ANTIGRAVITY_CONTAINER_RUN_TIMEOUT` and `ANTIGRAVITY_CONTAINER_ALLOW_UNSAFE_WORKSPACE` with their defaults
+- **WHEN** the operator runs `--hull-help`
+- **THEN** the output lists `HULL_COBALT_MEMORY_LIMIT`, `HULL_COBALT_CPU_LIMIT`, `HULL_COBALT_PIDS_LIMIT`, `HULL_COBALT_RUN_TIMEOUT` and `HULL_COBALT_ALLOW_UNSAFE_WORKSPACE` with their defaults
 - **AND** it states that capabilities are dropped and budgets do not limit persistent storage
 - **AND** no engine query or state creation occurs
 
@@ -205,7 +205,7 @@ No Podman API socket SHALL be mounted into an agy or shell session, in any netwo
 
 ### Requirement: Sessions drop all capabilities and privilege gains
 
-Every agy and shell container SHALL drop all Linux capabilities and enable container-level no-new-privileges, in every network mode, with or without a session container engine and independently of `ANTIGRAVITY_YOLO`, in account and Gemini API-key modes. The wrapper SHALL NOT add a capability back or disable no-new-privileges to resolve an incompatibility. Such a limitation SHALL be documented.
+Every agy and shell container SHALL drop all Linux capabilities and enable container-level no-new-privileges, in every network mode, with or without a session container engine and independently of `HULL_COBALT_YOLO`, in account and Gemini API-key modes. The wrapper SHALL NOT add a capability back or disable no-new-privileges to resolve an incompatibility. Such a limitation SHALL be documented.
 
 #### Scenario: agy or shell session starts
 
@@ -259,7 +259,7 @@ Restricted launches SHALL mount verified, privately labeled copies of bound rele
 - **AND** confined containers read the staged bundle without relabeling the operator's original file, and the staged copy is removed at shutdown
 
 #### Scenario: Image build with host CA bundle on an SELinux engine
-- **WHEN** SELinux is enforcing and `--container-build`, an on-demand build, or setup's guard-toolchain build runs with host CA trust enabled
+- **WHEN** SELinux is enforcing and `--hull-build`, an on-demand build, or setup's guard-toolchain build runs with host CA trust enabled
 - **THEN** the build creates a private temporary stage directory, gives the empty directory the shared container label before writing the `0400` bundle copy, passes the staged copy as `id=build-ca`, and removes the stage directory afterwards
 - **AND** a failure to label the stage directory stops the build before invoking `podman build` and removes the stage directory
 

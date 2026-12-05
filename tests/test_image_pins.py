@@ -1,6 +1,6 @@
 """Credential-free checks that the runtime image inputs are pinned (B05).
 
-Same parsing as the claude-container reference, plus the recorded per-architecture
+Same parsing as the hull-amber reference, plus the recorded per-architecture
 agy release artifacts that replace Google's latest-release installer.
 """
 import ast
@@ -221,7 +221,7 @@ class ImagePinTests(unittest.TestCase):
 
     def test_workdir_exists_in_the_image(self):
         self.assertEqual(workdir_violations(self.recipe), [])
-        mutated = self.recipe.replace('mkdir -p /antigravity-home /workspace', 'mkdir -p /antigravity-home')
+        mutated = self.recipe.replace('mkdir -p /hull-home /workspace', 'mkdir -p /hull-home')
         self.assertNotEqual(mutated, self.recipe)
         self.assertEqual(workdir_violations(mutated), ['WORKDIR is not created by a build step: /workspace'])
 

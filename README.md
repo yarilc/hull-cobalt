@@ -1,7 +1,11 @@
-<!-- Generated from sandbox-container docs/templates/README.md.tmpl. Put wrapper-specific notes in agent/readme-notes.md. -->
-# Antigravity in Podman
+<!-- Generated from hull-core docs/templates/README.md.tmpl. Put wrapper-specific notes in agent/readme-notes.md. -->
+# hull-cobalt
 
-`antigravity-container` runs `agy` (Antigravity) inside a read-only, rootless Podman container with restricted networking (Landlock + seccomp), local qualification, resource budgets, a shared host toolchain library, optional dependency mirroring, and a private container engine for container-based tests.
+*Hardened Unprivileged Landlock Launcher for Google Antigravity.*
+
+> `hull-cobalt` is an independent project and is not affiliated with or endorsed by Google. Google Antigravity is named only to identify the software this launcher runs.
+
+`hull-cobalt` runs `agy` (Google Antigravity) inside a read-only, rootless Podman container with restricted networking (Landlock + seccomp), local qualification, resource budgets, a shared host toolchain library, optional dependency mirroring, and a private container engine for container-based tests.
 
 ## Quick Start
 
@@ -16,17 +20,17 @@ Prerequisites: rootless Podman, Python 3.9+, Bash, and GNU coreutils (see [docs/
 export PATH="$HOME/.local/bin:$PATH"
 
 # Run guided setup once from the checkout
-cd /path/to/antigravity-container
-./antigravity-container.sh --container-setup
+cd /path/to/hull-cobalt
+./hull-cobalt.sh --hull-setup
 
 # Start a session from any project directory
 cd /path/to/my-project
-antigravity-container
+hull-cobalt
 ```
 
 ### macOS (Apple Silicon)
 
-Install Podman via **Homebrew** rather than the desktop/app installer and ensure `~/.local/bin` is on your `PATH`. Stop `podman-machine-default` if it is running; `--container-setup` automatically initializes and manages a dedicated rootless `sandboxes` Podman Machine (4 CPUs, 8 GiB memory, 100 GiB disk, `/Users` and `/Volumes` mounted) and persists wrapper state, shared directories, mirror profiles, preferences, and toolchain recipes on the Mac under `~/.config/sandboxes/` (see [docs/macos.md](docs/macos.md)):
+Install Podman via **Homebrew** rather than the desktop/app installer and ensure `~/.local/bin` is on your `PATH`. Stop `podman-machine-default` if it is running; `--hull-setup` automatically initializes and manages a dedicated rootless `hull` Podman Machine (4 CPUs, 8 GiB memory, 100 GiB disk, `/Users` and `/Volumes` mounted) and persists wrapper state, shared directories, mirror profiles, preferences, and toolchain recipes on the Mac under `~/.config/hull/` (see [docs/macos.md](docs/macos.md)):
 
 ```bash
 brew update && brew install podman
@@ -35,12 +39,12 @@ brew update && brew install podman
 export PATH="$HOME/.local/bin:$PATH"
 
 # Run guided setup once from a shared checkout on the Mac
-cd /path/to/antigravity-container
-./antigravity-container.sh --container-setup
+cd /path/to/hull-cobalt
+./hull-cobalt.sh --hull-setup
 
 # Start a session from any shared project directory (starts/stops the machine automatically)
 cd /path/to/my-project
-antigravity-container
+hull-cobalt
 ```
 
 Both setup modes ask for the Podman Machine's CPU count and memory. To change
@@ -49,34 +53,34 @@ and rerun setup. Removing the machine deletes its guest-resident data.
 
 ### Windows (PowerShell 5.1 / 7)
 
-Prerequisites: `podman.exe` (Podman 6.0+ recommended for host CA import), WSL, and PowerShell script execution enabled (`RemoteSigned`). Stop `podman-machine-default` if it is running; `--container-install` initializes and manages the shared dedicated `sandboxes` Podman Machine automatically and persists wrapper state, shared directories, mirror profiles, preferences, and toolchain recipes on Windows under `%USERPROFILE%\.config\sandboxes\` with user-only NTFS permissions (see [docs/windows.md](docs/windows.md)):
+Prerequisites: `podman.exe` (Podman 6.0+ recommended for host CA import), WSL, and PowerShell script execution enabled (`RemoteSigned`). Stop `podman-machine-default` if it is running; `--hull-install` initializes and manages the shared dedicated `hull` Podman Machine automatically and persists wrapper state, shared directories, mirror profiles, preferences, and toolchain recipes on Windows under `%USERPROFILE%\.config\hull\` with user-only NTFS permissions (see [docs/windows.md](docs/windows.md)):
 
 ```powershell
-# Install the managed command into %LOCALAPPDATA%\Programs\antigravity-container and run setup
-cd C:\Work\antigravity-container
-.\antigravity-container.ps1 --container-install
+# Install the managed command into %LOCALAPPDATA%\Programs\hull-cobalt and run setup
+cd C:\Work\hull-cobalt
+.\hull-cobalt.ps1 --hull-install
 
 # Open a new PowerShell window, then start a session from any project folder
 cd C:\Work\my-project
-antigravity-container
+hull-cobalt
 ```
 
 ## Everyday Usage
 
 | Task | Command |
 | --- | --- |
-| Start an interactive session in the current project | `antigravity-container` |
-| Run a command in the container shell | `antigravity-container --container-shell -c 'git status'` |
-| Work inside a Git worktree (mounts parent directory) | `antigravity-container --container-git-worktree` |
-| Add or list host toolchains | `antigravity-container --container-toolchain add <recipe.json>` / `list` |
-| Add or list dependency mirror profiles | `antigravity-container --container-mirror add <profile.json>` / `list` |
-| Run basic setup or refresh after an update | `antigravity-container --container-setup` (Windows: `.\antigravity-container.ps1 --container-install`) |
-| Choose networking, paths and other setup options | `antigravity-container --container-advanced-setup` |
-| Show all options and environment variables | `antigravity-container --container-help` |
+| Start an interactive session in the current project | `hull-cobalt` |
+| Run a command in the container shell | `hull-cobalt --hull-shell -c 'git status'` |
+| Work inside a Git worktree (mounts parent directory) | `hull-cobalt --hull-git-worktree` |
+| Add or list host toolchains | `hull-cobalt --hull-toolchain add <recipe.json>` / `list` |
+| Add or list dependency mirror profiles | `hull-cobalt --hull-mirror add <profile.json>` / `list` |
+| Run basic setup or refresh after an update | `hull-cobalt --hull-setup` (Windows: `.\hull-cobalt.ps1 --hull-install`) |
+| Choose networking, paths and other setup options | `hull-cobalt --hull-advanced-setup` |
+| Show all options and environment variables | `hull-cobalt --hull-help` |
 
 ## Network Modes
 
-| `ANTIGRAVITY_CONTAINER_NETWORK` | Behavior |
+| `HULL_COBALT_NETWORK` | Behavior |
 | --- | --- |
 | `provider` *(setup default)* | Restricted CONNECT proxy to the selected auth profile hosts + optional `/mirror/` |
 | `offline` | No external network (`--network=none` + Landlock/seccomp guard); loopback only |
@@ -99,27 +103,27 @@ Restricted modes never fall back to `unrestricted` automatically.
 ### Authentication and persistent state
 
 In shared mode, the configuration directory is mounted at
-`/antigravity-home/.gemini` below an ephemeral 512 MiB home. On native Linux
+`/hull-home/.gemini` below an ephemeral 512 MiB home. On native Linux
 it defaults to `~/.gemini`. On macOS it defaults to
-`${HOME}/.config/sandboxes/antigravity-container/config`, and on Windows to
-`%USERPROFILE%\.config\sandboxes\antigravity-container\config`.
-`ANTIGRAVITY_CONTAINER_CONFIG_DIR` can select another directory accessible
+`${HOME}/.config/hull/hull-cobalt/config`, and on Windows to
+`%USERPROFILE%\.config\hull\hull-cobalt\config`.
+`HULL_COBALT_CONFIG_DIR` can select another directory accessible
 to the launcher, using an absolute path without colon, CR or LF. Settings are
 in `antigravity-cli/settings.json` under the selected configuration directory.
 
-| `ANTIGRAVITY_CONTAINER_STATE_DIR` | State |
+| `HULL_COBALT_STATE_DIR` | State |
 | --- | --- |
 | unset or empty | Shared configuration below an ephemeral home |
-| a path | That private isolated home, mounted at `/antigravity-home` |
+| a path | That private isolated home, mounted at `/hull-home` |
 
-A nonempty `ANTIGRAVITY_CONTAINER_STATE_DIR` conflicts with
-`ANTIGRAVITY_CONTAINER_CONFIG_DIR`, must be absolute and must not overlap the
+A nonempty `HULL_COBALT_STATE_DIR` conflicts with
+`HULL_COBALT_CONFIG_DIR`, must be absolute and must not overlap the
 workspace; `.gemini` and the CA parent inside it must stay inside the home and
 be private. Earlier versions defaulted to a separate home at
-`~/.local/share/antigravity-container/home`. On desktop the setup default for
-an isolated home is `antigravity-container/state` under the same host sandbox
-root. To use an existing isolated home, set `ANTIGRAVITY_CONTAINER_STATE_DIR`
-to its path. `ANTIGRAVITY_CONTAINER_READONLY_STATE` (`1`, `true` or `yes`) mounts
+`~/.local/share/hull-cobalt/home`. On desktop the setup default for
+an isolated home is `hull-cobalt/state` under the same host sandbox
+root. To use an existing isolated home, set `HULL_COBALT_STATE_DIR`
+to its path. `HULL_COBALT_READONLY_STATE` (`1`, `true` or `yes`) mounts
 the existing configuration read-only instead; it must exist, nothing is created,
 and `agy` cannot save sign-ins or sessions in such a launch.
 
@@ -165,7 +169,7 @@ the settings file in the selected state and merge this setting into its JSON obj
 Export `GEMINI_API_KEY` in the calling shell, then run:
 
 ```bash
-antigravity-container -p "Describe this repository" --print-timeout 60s
+hull-cobalt -p "Describe this repository" --print-timeout 60s
 ```
 
 The wrapper forwards an existing key by name in unrestricted mode when the
@@ -178,7 +182,7 @@ are outside this version's scope.
 
 On Windows, set `$env:GEMINI_API_KEY` before starting the wrapper.
 Use a path inside the Podman Machine distribution for
-`ANTIGRAVITY_CONTAINER_CONFIG_DIR` and `ANTIGRAVITY_CONTAINER_STATE_DIR`.
+`HULL_COBALT_CONFIG_DIR` and `HULL_COBALT_STATE_DIR`.
 The default managed command keeps account tokens in the host-backed
 configuration directory above. See [desktop setup and recovery](docs/setup.md#macos-and-windows-with-podman-machine).
 
@@ -192,14 +196,14 @@ configuration directory above. See [desktop setup and recovery](docs/setup.md#ma
 
 ### Permissions
 
-`ANTIGRAVITY_YOLO` accepts `1`, `true` or `yes`, and `0`, `false` or `no`,
+`HULL_COBALT_YOLO` accepts `1`, `true` or `yes`, and `0`, `false` or `no`,
 ignoring case. An unset or empty value leaves native approvals enabled.
 Unsupported values stop before image operations. Shell mode validates the
 setting and starts Bash without agy arguments.
 
 ```bash
-antigravity-container -p 'Check the project'
-ANTIGRAVITY_YOLO=1 antigravity-container -p 'Check the project'
+hull-cobalt -p 'Check the project'
+HULL_COBALT_YOLO=1 hull-cobalt -p 'Check the project'
 ```
 
 YOLO adds Google's `--dangerously-skip-permissions` without modifying saved
@@ -249,7 +253,7 @@ The library contains a generated `/toolchains/toolchains.md` with the usage
 rules and every installed toolchain, plus a machine-readable
 `/toolchains/index.json`. Add one line to the project's `GEMINI.md` or
 `AGENTS.md`, or to `GEMINI.md` in the selected configuration directory
-(`/antigravity-home/.gemini/GEMINI.md` in the session). The `agy` binary names
+(`/hull-home/.gemini/GEMINI.md` in the session). The `agy` binary names
 both files. Which ones it loads was
 not verified without credentials.
 
@@ -268,13 +272,13 @@ The binary belongs to the read-only image. To update, preserve the current
 image and explicitly rebuild:
 
 ```bash
-podman tag localhost/antigravity-cli:latest localhost/antigravity-cli:previous
-ANTIGRAVITY_CONTAINER_MAINTENANCE=1 antigravity-container --container-build
+podman tag localhost/hull-cobalt:latest localhost/hull-cobalt:previous
+HULL_COBALT_MAINTENANCE=1 hull-cobalt --hull-build
 # Roll back the executable and toolchain:
-ANTIGRAVITY_CONTAINER_IMAGE=localhost/antigravity-cli:previous antigravity-container --version
+HULL_COBALT_IMAGE=localhost/hull-cobalt:previous hull-cobalt --version
 ```
 
-An absent image is built only with `ANTIGRAVITY_CONTAINER_MAINTENANCE=1`.
+An absent image is built only with `HULL_COBALT_MAINTENANCE=1`.
 Explicit builds keep the layer cache; a changed recorded version or checksum in
 `Containerfile` invalidates the download layers, so the build downloads the
 recorded artifacts again and verifies their checksums. The build prints CLI and OpenSpec versions and binary architecture. It installs the
@@ -289,7 +293,7 @@ pinned, so builds are not bit-for-bit reproducible.
    and any new `OPENSPEC_VERSION` or base digest (from
    `podman image inspect --format '{{.Digest}}'` after pulling
    `docker.io/library/node:22-bookworm-slim`) in `Containerfile`.
-3. Rebuild with `--container-build` and check `agy --version` and
+3. Rebuild with `--hull-build` and check `agy --version` and
    `openspec --version`.
 4. Update `tested.cli` in `agent/policies/default.json` to the same version
    (`tests/test_image_pins.py` checks it), remeasure the Google hosts, rerun
@@ -308,12 +312,12 @@ The launch service must be a same-host Unix endpoint such as `unix:///run/user/1
 | Guide | What it covers |
 | --- | --- |
 | [Linux & WSL](docs/linux.md) | Rootless Podman prerequisites, `podman.socket` (with/without systemd), direct launches, troubleshooting |
-| [macOS (Apple Silicon)](docs/macos.md) | Homebrew Podman, dedicated `sandboxes` machine & auto start/stop, managed Mac command, verification |
-| [Windows (PowerShell)](docs/windows.md) | Dedicated `sandboxes` WSL machine & auto start/stop, `--container-install` / uninstall, Host CA, toolchains, limits |
+| [macOS (Apple Silicon)](docs/macos.md) | Homebrew Podman, dedicated `hull` machine & auto start/stop, managed Mac command, verification |
+| [Windows (PowerShell)](docs/windows.md) | Dedicated `hull` WSL machine & auto start/stop, `--hull-install` / uninstall, Host CA, toolchains, limits |
 | [Toolchains & Container Tests](docs/toolchains.md) | Shared `/toolchains` library, the 9 standalone toolchain kits, custom recipes, session container engine & nested systemd |
-| [Dependency Mirrors & Host CA](docs/mirrors.md) | `--container-mirror` profiles, `.sandbox-mirrors.json`, LAN/public registries, corporate TLS proxy CA trust |
+| [Dependency Mirrors & Host CA](docs/mirrors.md) | `--hull-mirror` profiles, `.hull-mirrors.json`, LAN/public registries, corporate TLS proxy CA trust |
 | [Security, Mounts & Budgets](docs/security.md) | Workspace & Git worktree mounts, shared vs isolated state, capability drop, memory/CPU/process budgets, SELinux/AppArmor |
 
 **Contracts & maintainers:** [Setup reference](docs/setup.md) · [Network contract](docs/network-contract.md) · [Validation record](docs/validation.md)
 
-Shared components and user guides adopted from `sandbox-container` `sandbox-ref-58`.
+Shared components and user guides adopted from `hull-core` `hull-ref-1`.

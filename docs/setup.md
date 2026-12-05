@@ -1,36 +1,36 @@
 # Interactive sandbox setup
 
 The durable contract is [container-setup](../openspec/specs/container-setup/spec.md).
-The shared setup code (`setup/`) comes from `sandbox-container` at tag
-`sandbox-ref-58`. Antigravity values come from `agent/profile.json`. The archived change
+The shared setup code (`setup/`) comes from `hull-core` at tag
+`hull-ref-1`. Antigravity values come from `agent/profile.json`. The archived change
 `openspec/changes/archive/<date>-add-container-setup/` retains the design, tasks
 and delta specifications.
 
-Rerun `--container-setup` after upgrading: basic setup refreshes the matching
+Rerun `--hull-setup` after upgrading: basic setup refreshes the matching
 runtime, proxy, guard and session engine and renews qualification without a
-separate question. `--container-advanced-setup` reviews every choice and asks
+separate question. `--hull-advanced-setup` reviews every choice and asks
 before refreshing. The macOS and Windows entries run both setup commands
 inside the dedicated Podman Machine. The operator manages file and image
-toolchains with `--container-toolchain`.
+toolchains with `--hull-toolchain`.
 Setup re-verifies installed toolchains
 whose recorded base differs from the prepared runtime image. A failed
 recheck is reported and leaves that toolchain's default environment disabled.
 See [Toolchains](toolchains.md).
 
 Setup is the mandatory first step for new users. Run
-`bash ./antigravity-container.sh --container-setup` from a reviewed checkout,
+`bash ./hull-cobalt.sh --hull-setup` from a reviewed checkout,
 as the non-root Linux/WSL user who will use the sandbox, or use the
 [macOS and Windows setup commands](#macos-and-windows-with-podman-machine).
 The Linux environment needs rootless Podman, Python 3, Bash and GNU coreutils.
-`--container-advanced-setup` has the same requirements.
+`--hull-advanced-setup` has the same requirements.
 Both setup commands need terminal stdin/stdout; redirected answers and
 combinations with the other setup command, launch flags or `agy` arguments are
-rejected. Help is always available through `--container-help` without loading
+rejected. Help is always available through `--hull-help` without loading
 preferences or using Podman.
 
 ## Choices and preparation
 
-Use `--container-setup` for routine installation. Press Enter to accept a
+Use `--hull-setup` for routine installation. Press Enter to accept a
 default.
 
 | Question | Default |
@@ -54,9 +54,9 @@ Basic setup makes the other choices for you:
 - **Authentication:** a saved `gemini` method is kept; otherwise `account`,
   which selects the protected `google-account` profile. `gemini` selects
   `gemini-api`. Setup never asks for a key, password or token.
-- **Permission bypass:** on. Basic setup saves `ANTIGRAVITY_YOLO=1`, which adds
+- **Permission bypass:** on. Basic setup saves `HULL_COBALT_YOLO=1`, which adds
   `agy --dangerously-skip-permissions` to every managed `agy` launch. To keep
-  `agy`'s approvals, use `--container-advanced-setup` and answer no.
+  `agy`'s approvals, use `--hull-advanced-setup` and answer no.
 - **State:** on a fresh installation, shared configuration from `~/.gemini`
   on native Linux or the verified host sandbox root on macOS and Windows.
   A rerun uses the saved shared or isolated choice.
@@ -70,10 +70,10 @@ Basic setup makes the other choices for you:
   [Readiness and authentication](#readiness-and-authentication).
 
 A basic rerun over an installation saved in offline, mirror or unrestricted
-mode switches it to `provider`. Use `--container-advanced-setup` to keep another
+mode switches it to `provider`. Use `--hull-advanced-setup` to keep another
 mode.
 
-Run `--container-advanced-setup` to choose everything yourself. Its prompts
+Run `--hull-advanced-setup` to choose everything yourself. Its prompts
 cover network access, the authentication method when applicable, shared or
 fresh isolated state, permission bypass, worktree scope, host CA trust, session
 lifetime, installation/command paths, the Podman endpoint and maintenance. On
@@ -82,21 +82,21 @@ First-run advanced setup defaults to provider mode with the `account` method,
 shared state, permission bypass off, current workspace only and CA trust off.
 
 The shared mode mounts the selected configuration at
-`/antigravity-home/.gemini` below an ephemeral home. Files under
+`/hull-home/.gemini` below an ephemeral home. Files under
 `~/.config/antigravity` inside the container last only for the session.
 Native Linux defaults to `~/.gemini`, which also shares files with Gemini
-CLI if it uses that directory. Use `ANTIGRAVITY_CONTAINER_CONFIG_DIR` to
+CLI if it uses that directory. Use `HULL_COBALT_CONFIG_DIR` to
 choose another shared directory or select isolated state for a separate home.
-Native Linux proposes `~/.local/share/antigravity-container/home` for isolated
+Native Linux proposes `~/.local/share/hull-cobalt/home` for isolated
 state. Desktop paths are listed in [macOS and Windows setup](#macos-and-windows-with-podman-machine).
 
-The advanced permission-bypass question saves `ANTIGRAVITY_YOLO=0` or `1`; `1` adds
+The advanced permission-bypass question saves `HULL_COBALT_YOLO=0` or `1`; `1` adds
 `agy --dangerously-skip-permissions` to every managed `agy` launch. It proposes
 the saved choice, which is `1` after a basic setup.
 Accept defaults with Enter; invalid choices are requested again. Advanced
 setup offers existing saved choices for review on rerun, including a previously
 selected offline or mirror mode. The managed launcher applies the saved network choice. A direct
-invocation with `ANTIGRAVITY_CONTAINER_NETWORK` unset or empty selects `provider`;
+invocation with `HULL_COBALT_NETWORK` unset or empty selects `provider`;
 without a protected installation or the saved provider settings it stops with
 setup guidance before engine queries or state creation. Setup is never started
 automatically. An explicit empty network override on a managed invocation also
@@ -108,7 +108,7 @@ Podman service. Basic setup checks, without changing anything, whether a
 service answers at `CONTAINER_HOST`, at the saved endpoint or at the default
 endpoint, and uses the first one that passes rootless verification. When none
 does, it stops with `No verified same-host Podman launch service is available
-for basic setup` and names `--container-advanced-setup`. It never enables a
+for basic setup` and names `--hull-advanced-setup`. It never enables a
 service, never falls back to unrestricted and leaves the installation
 unchanged.
 
@@ -144,12 +144,12 @@ Advanced setup asks after the worktree question, proposes the saved values
 disables` (default `0`). Invalid answers are explained and asked again; `0`,
 `-1`, `max` and unitless memory are rejected, so a budget cannot be disabled.
 The setup plan lists all four values. They are saved in schema 3 preferences and
-supplied by the managed launcher as `ANTIGRAVITY_CONTAINER_MEMORY_LIMIT`,
-`ANTIGRAVITY_CONTAINER_CPU_LIMIT`, `ANTIGRAVITY_CONTAINER_PIDS_LIMIT` and
-`ANTIGRAVITY_CONTAINER_RUN_TIMEOUT` unless those are exported. Smoke and
+supplied by the managed launcher as `HULL_COBALT_MEMORY_LIMIT`,
+`HULL_COBALT_CPU_LIMIT`, `HULL_COBALT_PIDS_LIMIT` and
+`HULL_COBALT_RUN_TIMEOUT` unless those are exported. Smoke and
 qualification use the saved values. To change a budget, rerun setup. Basic
 setup proposes `6g`, `4` and `1024` again on every run, so enter a custom value
-again or use `--container-advanced-setup`, which proposes the saved values.
+again or use `--hull-advanced-setup`, which proposes the saved values.
 An exported value overrides the saved value for that invocation. A managed
 restricted launch qualifies the effective settings when it needs fresh
 evidence. Preferences saved by an
@@ -162,24 +162,24 @@ Setup smoke, qualification and the optional advanced sign-in run in a private te
 workspace, never in the directory from which setup was started. Ordinary
 launches refuse sensitive workspace roots such as `/`, your home, system
 directories and WSL drive roots unless exact
-`ANTIGRAVITY_CONTAINER_ALLOW_UNSAFE_WORKSPACE=1` is set.
+`HULL_COBALT_ALLOW_UNSAFE_WORKSPACE=1` is set.
 
 Operators can invoke a manually prepared wrapper with explicit `offline`,
 `mirror`, `provider` or `unrestricted` mode. All prerequisites, protected paths,
 qualification and authority checks apply. Image maintenance additionally
-requires exact `ANTIGRAVITY_CONTAINER_MAINTENANCE=1`; that consent alone does not select
+requires exact `HULL_COBALT_MAINTENANCE=1`; that consent alone does not select
 a mode. Help and standalone setup/qualification retain their own dispatch checks.
-Standalone `--container-qualify` qualifies the same default mode when no mode
+Standalone `--hull-qualify` qualifies the same default mode when no mode
 is set and can run only fixed controls, never a supplied application command.
 
-An unset or empty `ANTIGRAVITY_CONTAINER_NETWORK` selects `provider`,
+An unset or empty `HULL_COBALT_NETWORK` selects `provider`,
 Antigravity's default. Without a protected installation or the saved provider
 settings, the launch stops with setup guidance; managed launchers supply the
 saved mode and settings. Install the updated protected wrapper through setup,
 or update and requalify a manual restricted installation: changing the entry
 script, the shared launcher core `launcher/core.sh` or the agent part
 `agent/launcher.sh` invalidates the old qualification identity. Setup prepares
-runtime images through the wrapper's build-only `--container-build`, so every
+runtime images through the wrapper's build-only `--hull-build`, so every
 image carries the `build-inputs-hash` label that launches check. Activation and
 last-working-release rollback are unchanged.
 
@@ -279,7 +279,7 @@ its smoke agent starts. An ignored delegated limit or an incompatible image
 makes setup incomplete and preserves the previous working release. Setup never
 adds privileges, changes host security policy or removes limits to proceed.
 
-Before activation, setup runs `--container-qualify` against its protected
+Before activation, setup runs `--hull-qualify` against its protected
 candidate using fixed disposable IP/IPC/TLS controls and no real credentials.
 Only a complete passing result is published atomically under the release's
 private `qualification/` directory. A failed or interrupted candidate keeps the
@@ -288,13 +288,13 @@ previous release selected. Authentication remains a separate status.
 Rerun setup to install the updated managed launcher and its assets. After
 installation, managed restricted launches run the fixed gate when the current
 boot or effective inputs need a new report. Launch waits for the gate to pass.
-Use standalone `--container-qualify` with the same mode and environment for
+Use standalone `--hull-qualify` with the same mode and environment for
 manual installations or diagnostics. Help and unrestricted launches do not
 require a report.
 
-For the provider idle-channel fix, rerun `--container-setup` from the updated
+For the provider idle-channel fix, rerun `--hull-setup` from the updated
 reviewed checkout, which refreshes the images, or approve maintenance and image
-refresh in `--container-advanced-setup`, so both the runtime and proxy images
+refresh in `--hull-advanced-setup`, so both the runtime and proxy images
 contain the same updated multiplex receiver. Install the matching
 protected release and let normal qualification regenerate reports for its changed
 code and immutable image identities; an old report must not be copied or reused.
@@ -305,7 +305,7 @@ verifies reuse after a real 305-second pause without authentication. Rollback
 uses the retained last-working release and its normal qualification checks;
 the previous receiver still has the five-minute inactivity defect.
 
-`sandbox-ref-58` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
+`hull-ref-1` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
 Refresh the images and guard together using the new checkout's setup and let
 setup renew qualification before activation.
 
@@ -375,23 +375,23 @@ records its immutable ID. It builds from the digest-pinned base in
 It derives the engine's seccomp profile from the host's default profile.
 The selected engine image and its seccomp profile are bound into restricted
 qualification when the session uses the engine. Register library images with
-`--container-toolchain add`. New sessions receive the private engine when
+`--hull-toolchain add`. New sessions receive the private engine when
 their enabled library contains images. See
 [Container tests](toolchains.md#container-tests--session-container-engine) for the workspace and
 image-store boundaries and systemd prerequisites.
 
 ### Dependency mirror profiles
 
-The host command `--container-mirror` accepts `list`,
+The host command `--hull-mirror` accepts `list`,
 `add <profile.json>`, `remove <name>` and `verify [<name>]`.
 Verification probes the configured repositories with their trusted HTTPS
 and address policies and reports each upstream's result. The private library
-is shared across wrappers at `${XDG_DATA_HOME:-$HOME/.local/share}/sandbox-mirrors`
+is shared across wrappers at `${XDG_DATA_HOME:-$HOME/.local/share}/hull-mirrors`
 on native Linux or under `shared/mirrors` in the verified desktop host sandbox
 root. Register a reviewed
 profile file from the relevant [standalone toolchain repository](toolchains.md#standalone-toolchain-repositories)
 or supply a profile matching your repositories and trust policy. Verify it with
-`--container-mirror verify <name>`. `--container-toolchain add` prints each
+`--hull-mirror verify <name>`. `--hull-toolchain add` prints each
 recipe's requested profile names and notes after installation.
 
 A custom profile uses JSON with `schema: 1`, `name`, `revision`, a Boolean
@@ -412,14 +412,14 @@ local Windows drive, outside writable workspace, worktree, state and entry
 directories. The installed library stays on native storage in the machine.
 
 Mirror and provider sessions activate installed default profiles. Projects can
-name additional installed profiles in `.sandbox-mirrors.json` at the workspace
+name additional installed profiles in `.hull-mirrors.json` at the workspace
 root, using one array such as `{"profiles":["rocky9","al2023"]}`. Eligible
 default toolchains can append installed profiles through `registries` in a
 schema 2 recipe, including image-only recipes. The launcher deduplicates names,
-warns about uninstalled names requested by `.sandbox-mirrors.json`, silently
+warns about uninstalled names requested by `.hull-mirrors.json`, silently
 omits uninstalled names declared only by toolchain `registries` and displays
 the active revisions. Changes apply to subsequent sessions. Reinstall an
-updated recipe with `--container-toolchain add <recipe.json>` to refresh its
+updated recipe with `--hull-toolchain add <recipe.json>` to refresh its
 `registries` and notes.
 
 The mirror serves bodyless reads at `http://127.0.0.1:18081/mirror/` and
@@ -434,14 +434,14 @@ the permitted request paths and timing.
   uses `--network=host` to reach the session's listener and can use already
   registered images with `--pull=never`.
 - **Maven** (`maven-central`) uses the generated Maven 3.9 settings via
-  `MAVEN_ARGS` or `mvn --settings /opt/sandbox-egress/client/maven-settings.xml`.
+  `MAVEN_ARGS` or `mvn --settings /opt/hull-egress/client/maven-settings.xml`.
 - **PyPI** (`pypi`) uses the generated `PIP_INDEX_URL` for the local simple
   index. Approve any separate distribution URLs in `artifact_bases`.
 - **npm** (`npm`) uses `npm_config_registry` with automatic audits disabled.
   Approve separate tarball prefixes in `artifact_bases` and use a lockfile
   with resolved URLs that match the approved mirror routes.
 - **Cargo** (`crates-io`) uses
-  `cargo --config /opt/sandbox-egress/client/cargo.toml fetch` with the
+  `cargo --config /opt/hull-egress/client/cargo.toml fetch` with the
   approved sparse index and crate download prefix.
 - **Go** uses the configured `GOPROXY`, approved module prefixes and active
   checksum verification (`GOSUMDB=sum.golang.org`). Choose approved
@@ -485,10 +485,10 @@ A public Go profile, for example, looks like this:
 
 Default paths:
 
-- Installation: `$HOME/.local/lib/antigravity-container` on native Linux storage.
-- Command: `$HOME/.local/bin/antigravity-container`.
-- Egress state: `$HOME/.local/state/antigravity-egress`.
-- Optional fresh isolated home: `$HOME/.local/share/antigravity-container/home`.
+- Installation: `$HOME/.local/lib/hull-cobalt` on native Linux storage.
+- Command: `$HOME/.local/bin/hull-cobalt`.
+- Egress state: `$HOME/.local/state/hull-cobalt-egress`.
+- Optional fresh isolated home: `$HOME/.local/share/hull-cobalt/home`.
 
 Source may be on a Windows mount. Installation and executable guard output
 need permission-enforcing native storage with protected ancestors. On the
@@ -529,10 +529,10 @@ Use the absolute completion command, or add its directory to PATH yourself:
 
 ```bash
 cd /path/to/my-project
-"$HOME/.local/bin/antigravity-container"
-"$HOME/.local/bin/antigravity-container" --container-shell
-"$HOME/.local/bin/antigravity-container" --container-setup
-"$HOME/.local/bin/antigravity-container" --container-advanced-setup
+"$HOME/.local/bin/hull-cobalt"
+"$HOME/.local/bin/hull-cobalt" --hull-shell
+"$HOME/.local/bin/hull-cobalt" --hull-setup
+"$HOME/.local/bin/hull-cobalt" --hull-advanced-setup
 ```
 
 Setup does not edit shell startup files. If the command directory is absent from
@@ -544,12 +544,12 @@ non-secret JSON and execs the installed wrapper; preferences are never sourced
 as shell code. It preserves current directory, stdin, arguments, terminal and
 exit/signal handling. Settings provide defaults only for variables absent from
 the environment. Explicit values, including empty values, take precedence and
-must pass normal validation. A nonempty `ANTIGRAVITY_CONTAINER_CONFIG_DIR` conflicts with an
+must pass normal validation. A nonempty `HULL_COBALT_CONFIG_DIR` conflicts with an
 isolated home; unset it deliberately rather than expecting setup to discard it.
 
 The installation and command remain outside writable mounts on every managed
 launch, including unrestricted mode. A future worktree parent containing them
-is rejected with relocation guidance. Rerun `--container-advanced-setup` to change saved workspace
+is rejected with relocation guidance. Rerun `--hull-advanced-setup` to change saved workspace
 scope, or invoke the installed wrapper directly for per-invocation choices.
 The invoked command's own path is checked as well as the configured path,
 including relative invocation, copied dispatchers and symlink aliases. A command
@@ -563,7 +563,7 @@ Existing dispatchers from before this path-check protocol are upgraded
 atomically by setup. Such a dispatcher can still request help/setup, but normal
 launch against the new helper fails closed until the upgrade. Run setup from the
 updated checkout to install both matching components; no image refresh is needed.
-Direct `antigravity-container.sh` retains its existing environment-based behavior and
+Direct `hull-cobalt.sh` retains its existing environment-based behavior and
 does not load a global configuration. Managed help bypasses preferences and
 Python, including when preferences are corrupt. Setup rerun uses saved choices;
 to repair invalid JSON, first review/restore the affected file or use a reviewed
@@ -573,7 +573,7 @@ Rerunning from the installed command reconfigures that installed source version.
 To install updated source, run setup from the reviewed updated checkout and
 select the same installation root. Runtime images use distinct candidate tags;
 proxy references are immutable IDs. An explicitly authorized ordinary
-`--container-build` still operates on the selected named runtime image and is
+`--hull-build` still operates on the selected named runtime image and is
 separate from setup's release transaction.
 
 The previous release is retained. For rollback, stop setup updates, take the
@@ -603,33 +603,33 @@ recreate a retired command or adapt an older launch helper's interface.
 
 ## macOS and Windows with Podman Machine
 
-The desktop launchers use the dedicated rootless `sandboxes` Podman Machine
+The desktop launchers use the dedicated rootless `hull` Podman Machine
 by default. Setup creates it if missing. The first wrapper starts the stopped
 machine, concurrent wrappers share it, and the last session stops it. If
 another Podman Machine is running, stop it before using the dedicated one.
 
 | Host | Setup command from the checkout | Host sandbox data root |
 | --- | --- | --- |
-| macOS | `./antigravity-container.sh --container-setup` | `~/.config/sandboxes` |
-| Windows | `.\antigravity-container.ps1 --container-setup` | `%USERPROFILE%\.config\sandboxes` |
+| macOS | `./hull-cobalt.sh --hull-setup` | `~/.config/hull` |
+| Windows | `.\hull-cobalt.ps1 --hull-setup` | `%USERPROFILE%\.config\hull` |
 
-Shared mode mounts `antigravity-container/config/` under that root at
-`/antigravity-home/.gemini`. Isolated mode defaults to
-`antigravity-container/state/` and mounts it at `/antigravity-home`.
+Shared mode mounts `hull-cobalt/config/` under that root at
+`/hull-home/.gemini`. Isolated mode defaults to
+`hull-cobalt/state/` and mounts it at `/hull-home`.
 macOS shares the data through `virtiofs` at the same path. Windows verifies
 the user-only NTFS ACL and path before mapping the directory through `drvfs`.
 
 The root also holds `machine.json`, portable non-secret settings in
-`antigravity-container/preferences.json`, library profiles in
+`hull-cobalt/preferences.json`, library profiles in
 `shared/mirrors/`, and saved toolchain recipes in `shared/toolchains/`.
 The protected release, qualification reports, images, extracted toolchains and
 toolchain OCI store live in the machine. After recreating it, rerun setup to
 prepare those assets and load the saved preferences. Setup offers to restore
 missing toolchains from the saved recipes after activation. To restore them
-later, use the managed command with `--container-toolchain restore`.
+later, use the managed command with `--hull-toolchain restore`.
 
 On macOS, run the installed command from a project directory after setup.
-Use `ANTIGRAVITY_CONTAINER_MACOS_MACHINE` to select another machine.
+Use `HULL_COBALT_MACOS_MACHINE` to select another machine.
 See the [macOS guide](macos.md) for Apple Silicon requirements, PATH setup,
 resources and volume sharing.
 
@@ -637,10 +637,10 @@ resources and volume sharing.
 
 Use an LF checkout on a Windows drive and run setup in an interactive
 PowerShell terminal. The Windows entry discovers the machine's WSL distribution
-and non-root user through Podman. Set `ANTIGRAVITY_CONTAINER_WINDOWS_MACHINE`
-to select another machine, `ANTIGRAVITY_CONTAINER_WSL_DISTRO` or
-`ANTIGRAVITY_CONTAINER_WSL_USER` for an explicit guest selection, and
-`ANTIGRAVITY_CONTAINER_WSL_INSTALLATION` for a custom native installation path.
+and non-root user through Podman. Set `HULL_COBALT_WINDOWS_MACHINE`
+to select another machine, `HULL_COBALT_WSL_DISTRO` or
+`HULL_COBALT_WSL_USER` for an explicit guest selection, and
+`HULL_COBALT_WSL_INSTALLATION` for a custom native installation path.
 WSL manages VM resources and drives.
 
 Setup and launch run inside the machine's systemd namespaces with its rootless
@@ -649,10 +649,10 @@ runtime directory, terminate it with `wsl --terminate <distro>` and retry
 through the wrapper. The guest user needs passwordless `sudo` to enter those
 namespaces.
 
-`.\antigravity-container.ps1 --container-install` copies the setup inputs and
-Windows scripts to `%LOCALAPPDATA%\Programs\antigravity-container`, adds that
+`.\hull-cobalt.ps1 --hull-install` copies the setup inputs and
+Windows scripts to `%LOCALAPPDATA%\Programs\hull-cobalt`, adds that
 folder to the user `PATH`, and runs basic setup from that copy. The installed
-command also accepts `--container-advanced-setup`.
+command also accepts `--hull-advanced-setup`.
 
 Start Antigravity from a Windows project directory. For the `account` method,
 choose Google sign-in in interactive `agy`, open the printed URL in a browser,
@@ -668,8 +668,8 @@ diagnostics, and drive-letter paths for toolchain recipes and mirror profiles.
 
 Setup smoke-checks the actual installed wrapper with the selected state, network
 and CA settings, without credentials in its environment or a model request. It
-checks the `agy` executable and that `ANTIGRAVITY_CONTAINER_CONFIG_DIR` names a writable
-configuration directory (`/antigravity-home/.gemini`) in the session; restricted smoke also exercises enforced Unix
+checks the `agy` executable and that `HULL_COBALT_CONFIG_DIR` names a writable
+configuration directory (`/hull-home/.gemini`) in the session; restricted smoke also exercises enforced Unix
 socket denial, direct egress denial, own-loopback/pair compatibility and, for
 mirror and provider modes, the confined egress controls. ABI query success alone is not
 accepted. Failure prevents activation and returns nonzero.
@@ -690,7 +690,7 @@ Basic setup never asks to sign in and starts no `agy` session. It reports
 already be usable, and prints `Next authentication action: <command> (sign in
 inside the interactive session, or reuse your selected existing account
 state).` The command is the managed command on Linux, the Mac command on macOS
-or `antigravity-container.ps1` on Windows. Start it from a project directory
+or `hull-cobalt.ps1` on Windows. Start it from a project directory
 and complete the URL and code flow below in `agy`. If the selected state
 already holds a sign-in, `agy` reuses it.
 
@@ -712,7 +712,7 @@ GEMINI_API_KEY`. It does not collect or save the key and makes no model request.
 Provider launches forward the key only with the `gemini-api` profile, by name;
 select `modelProvider: gemini` in the Antigravity settings (see the README).
 Offline, mirror and unrestricted sessions forward no key unless
-`ANTIGRAVITY_CONTAINER_ENV_VARS=GEMINI_API_KEY` lists it.
+`HULL_COBALT_ENV_VARS=GEMINI_API_KEY` lists it.
 
 The wrapper reclassifies Podman 4.3's successful `Should restart: false` message
 as informational (`INFO[...]` or `level=info`), preserving its timestamp and
@@ -748,7 +748,7 @@ The `container-setup` requirement coverage is:
 | Basic setup questions and defaults | Basic prompt-sequence unit tests with fixed resource and CA defaults and the machine CA label; Antigravity basic PTY plan (`provider`, `account`, `google-account`, `yolo: True`, shared `.gemini`) with no advanced question |
 | Workflow questionnaire with explicit defaults | Default/retry/conflict advanced PTY checks and saved-choice rerun; basic rerun over saved unrestricted preferences and over a saved `gemini` method |
 | Setup without a launch service offers only unrestricted networking | Probe order and user-manager unit tests; confirmed, declined and saved-offline advanced questionnaires; real-wrapper PTY run with a failing `systemctl`; basic refusal without a verified service, prompt or mutation |
-| Optional authority requires deliberate selection | Questionnaire, separate service confirmation and saved worktree and TTY checks; basic `ANTIGRAVITY_YOLO` plan |
+| Optional authority requires deliberate selection | Questionnaire, separate service confirmation and saved worktree and TTY checks; basic `HULL_COBALT_YOLO` plan |
 | Provider residual exfiltration acknowledgement | Independent, shared and protected record unit tests; basic first-use notice and reuse after an injected refresh failure; real setup record across a failed candidate and a rerun |
 | Mirror upstream visibility acknowledgement | Advanced PTY decline, recorded acceptance, rerun without the notice and provider notice still required |
 | Saved delegation preferences are migrated | Old schema migration and managed-launch refusal tests |

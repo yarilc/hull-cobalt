@@ -1,19 +1,19 @@
 # shared-launcher Specification
 
 ## Purpose
-Defines how Antigravity's launcher is built from the shared Bash core of the `sandbox-container` reference and Antigravity's own agent part, so launcher behavior is specified, fixed and tested once for all wrappers.
+Defines how Antigravity's launcher is built from the shared Bash core of the `hull-core` reference and Antigravity's own agent part, so launcher behavior is specified, fixed and tested once for all wrappers.
 
 ## Requirements
 
 ### Requirement: Launcher runs on the shared core
-`antigravity-container.sh` SHALL be the thin entry script of the reference. It SHALL be identical to the reference's `sandbox-container.sh` after the wrapper name is replaced, and SHALL dispatch macOS to `launcher/macos/entry.py` and source `launcher/core.sh` with `agent/launcher.sh` and its arguments on Linux. `launcher/core.sh` SHALL be a byte-identical copy from the adopted reference tag, recorded in the reference-copy manifest. Shared lifecycle and security logic SHALL live in the shared launcher.
+`hull-cobalt.sh` SHALL be the thin entry script of the reference. It SHALL be identical to the reference's `hull-core.sh` after the wrapper name is replaced, and SHALL dispatch macOS to `launcher/macos/entry.py` and source `launcher/core.sh` with `agent/launcher.sh` and its arguments on Linux. `launcher/core.sh` SHALL be a byte-identical copy from the adopted reference tag, recorded in the reference-copy manifest. Shared lifecycle and security logic SHALL live in the shared launcher.
 
 #### Scenario: Core edited in this wrapper
 - **WHEN** `launcher/core.sh` differs from the adopted reference tag
 - **THEN** the reference-copy test fails naming the file
 
 #### Scenario: Entry script compared with the reference
-- **WHEN** `antigravity-container.sh` is compared with the reference entry script after replacing the wrapper name
+- **WHEN** `hull-cobalt.sh` is compared with the reference entry script after replacing the wrapper name
 - **THEN** they are identical
 
 ### Requirement: Antigravity agent launcher part
@@ -28,18 +28,18 @@ Defines how Antigravity's launcher is built from the shared Bash core of the `sa
 - **THEN** it lists `gemini-api=GEMINI_API_KEY` and `google-account=` with an empty credential
 
 #### Scenario: Help documents the agent variables
-- **WHEN** `--container-help` runs
-- **THEN** it lists `ANTIGRAVITY_YOLO` with `--dangerously-skip-permissions` and `GEMINI_API_KEY` with its forwarding rule after the common variables, and states that the container has no D-Bus session or keyring
+- **WHEN** `--hull-help` runs
+- **THEN** it lists `HULL_COBALT_YOLO` with `--dangerously-skip-permissions` and `GEMINI_API_KEY` with its forwarding rule after the common variables, and states that the container has no D-Bus session or keyring
 
 ### Requirement: Antigravity session settings from the agent part
-The agent part SHALL make the core run `/usr/local/bin/antigravity-entrypoint` as the restricted application, while unrestricted `agy` sessions use the image entrypoint. Every session SHALL receive `AGY_CLI_DISABLE_AUTO_UPDATE=true` after forwarded and toolchain variables and SHALL have `DBUS_SESSION_BUS_ADDRESS` removed. `ANTIGRAVITY_YOLO` SHALL add `--dangerously-skip-permissions` before the user's arguments, never in shell mode or the qualification probe. The profile SHALL declare executable temporary storage.
+The agent part SHALL make the core run `/usr/local/bin/hull-cobalt-entrypoint` as the restricted application, while unrestricted `agy` sessions use the image entrypoint. Every session SHALL receive `AGY_CLI_DISABLE_AUTO_UPDATE=true` after forwarded and toolchain variables and SHALL have `DBUS_SESSION_BUS_ADDRESS` removed. `HULL_COBALT_YOLO` SHALL add `--dangerously-skip-permissions` before the user's arguments, never in shell mode or the qualification probe. The profile SHALL declare executable temporary storage.
 
 #### Scenario: Restricted application
-- **WHEN** an offline or provider `agy` session starts with `ANTIGRAVITY_YOLO=1` and the user arguments `-p "a b"`
-- **THEN** the guard runs `/usr/local/bin/antigravity-entrypoint --dangerously-skip-permissions -p "a b"` with `a b` as one argument
+- **WHEN** an offline or provider `agy` session starts with `HULL_COBALT_YOLO=1` and the user arguments `-p "a b"`
+- **THEN** the guard runs `/usr/local/bin/hull-cobalt-entrypoint --dangerously-skip-permissions -p "a b"` with `a b` as one argument
 
 #### Scenario: Fixed settings win
-- **WHEN** a toolchain or `ANTIGRAVITY_CONTAINER_ENV_VARS` supplies `AGY_CLI_DISABLE_AUTO_UPDATE=false` or `DBUS_SESSION_BUS_ADDRESS`
+- **WHEN** a toolchain or `HULL_COBALT_ENV_VARS` supplies `AGY_CLI_DISABLE_AUTO_UPDATE=false` or `DBUS_SESSION_BUS_ADDRESS`
 - **THEN** the session has `AGY_CLI_DISABLE_AUTO_UPDATE=true` and no `DBUS_SESSION_BUS_ADDRESS`
 - **AND** the forwarding list skips both names with a notice
 
@@ -54,8 +54,8 @@ Antigravity's launcher behavior SHALL be tested by the shared `tests/test_launch
 
 #### Scenario: Approval bypass combinations
 
-- **WHEN** tests/test_wrapper.py exercises enabled and disabled ANTIGRAVITY_YOLO in shared and isolated sessions
-- **THEN** the agy bypass arguments follow ANTIGRAVITY_YOLO and the existing mount and hardening assertions continue to hold
+- **WHEN** tests/test_wrapper.py exercises enabled and disabled HULL_COBALT_YOLO in shared and isolated sessions
+- **THEN** the agy bypass arguments follow HULL_COBALT_YOLO and the existing mount and hardening assertions continue to hold
 
 #### Scenario: Retired host-service opt-in
 

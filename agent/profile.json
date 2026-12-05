@@ -1,28 +1,28 @@
 {
   "schema": 1,
-  "name": "antigravity-container",
+  "name": "hull-cobalt",
   "display_name": "Antigravity",
-  "wrapper": "antigravity-container.sh",
-  "env_prefix": "ANTIGRAVITY_CONTAINER",
-  "label_namespace": "io.antigravity-container",
-  "identifiers": ["antigravity", "agy", "gemini"],
+  "wrapper": "hull-cobalt.sh",
+  "env_prefix": "HULL_COBALT",
+  "label_namespace": "io.hull-cobalt",
+  "identifiers": ["hull-cobalt", "hull_cobalt", "antigravity", "agy", "gemini"],
   "harness": {"name": "Google Antigravity", "vendor": "Google"},
   "images": {
-    "agent": "localhost/antigravity-cli",
-    "proxy": "localhost/antigravity-egress",
-    "toolchain": "localhost/antigravity-guard-toolchain"
+    "agent": "localhost/hull-cobalt",
+    "proxy": "localhost/hull-cobalt-egress",
+    "toolchain": "localhost/hull-cobalt-guard-toolchain"
   },
   "install": {
-    "state_name": "antigravity-egress",
+    "state_name": "hull-cobalt-egress",
     "files": ["container-entrypoint.sh"]
   },
   "native": {
-    "home": "/antigravity-home",
+    "home": "/hull-home",
     "command": "agy",
-    "config_dir_env": "ANTIGRAVITY_CONTAINER_CONFIG_DIR",
-    "approval_bypass_env": "ANTIGRAVITY_YOLO",
+    "config_dir_env": "HULL_COBALT_CONFIG_DIR",
+    "approval_bypass_env": "HULL_COBALT_YOLO",
     "config_home": ".gemini",
-    "exec": "/usr/local/bin/antigravity-entrypoint",
+    "exec": "/usr/local/bin/hull-cobalt-entrypoint",
     "exec_tmp": true,
     "shared_dirs": [],
     "protected_env": ["AGY_", "ANTIGRAVITY_", "GEMINI_", "GOOGLE_API_KEY"]

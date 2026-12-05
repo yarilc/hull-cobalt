@@ -8,12 +8,12 @@ Restrict what Antigravity sessions can reach: operator-selected offline, provide
 
 ### Requirement: Operator-selected runtime modes
 
-The wrapper SHALL accept `ANTIGRAVITY_CONTAINER_NETWORK=offline|mirror|provider|unrestricted` from explicit operator configuration or the validated managed launcher. An unset or empty mode SHALL select `provider`, and SHALL stop with setup guidance before engine calls, state creation or image operations when the provider settings are missing. Mirror mode SHALL require explicit selection or validated managed preferences. Other values SHALL fail before image operations. Only explicit `unrestricted` SHALL remove the runtime destination boundary. Agent-writable configuration SHALL NOT select or broaden the outer policy.
+The wrapper SHALL accept `HULL_COBALT_NETWORK=offline|mirror|provider|unrestricted` from explicit operator configuration or the validated managed launcher. An unset or empty mode SHALL select `provider`, and SHALL stop with setup guidance before engine calls, state creation or image operations when the provider settings are missing. Mirror mode SHALL require explicit selection or validated managed preferences. Other values SHALL fail before image operations. Only explicit `unrestricted` SHALL remove the runtime destination boundary. Agent-writable configuration SHALL NOT select or broaden the outer policy.
 
 #### Scenario: Missing and invalid selection
 
 - **WHEN** an ordinary invocation leaves the mode unset or empty without provider settings
-- **THEN** it exits nonzero with setup-required guidance naming `--container-setup` and `ANTIGRAVITY_CONTAINER_NETWORK`, before any engine call or state creation
+- **THEN** it exits nonzero with setup-required guidance naming `--hull-setup` and `HULL_COBALT_NETWORK`, before any engine call or state creation
 - **AND** an unknown nonempty mode fails with an invalid-mode diagnostic without image operations or agent startup
 
 #### Scenario: Provider by default
@@ -50,7 +50,7 @@ The wrapper SHALL accept `ANTIGRAVITY_CONTAINER_NETWORK=offline|mirror|provider|
 
 #### Scenario: Qualification is not an ordinary session
 
-- **WHEN** `--container-qualify` runs with no effective mode
+- **WHEN** `--hull-qualify` runs with no effective mode
 - **THEN** it qualifies the default mode, `provider`, with its protected fixtures, as the launcher and every Python helper resolve it
 - **AND** neither the operation nor its internal probe admits an arbitrary application command or bypasses enforcement
 
@@ -113,7 +113,7 @@ Restricted sessions SHALL admit qualifying native Linux and WSL2 x86_64 installa
 - **AND** descendants retain confinement and the existing OCI and Linux security policies remain active
 
 ### Requirement: Antigravity tools under the outer boundary
-The `agy` TUI, its headless mode, tools, language server, subagents and its Bubblewrap terminal sandbox SHALL run under the guard, with or without `ANTIGRAVITY_YOLO`. Their communication SHALL be limited to own-loopback TCP, pipes and connected socket pairs. A component needing a named Unix socket, a D-Bus bus, a host service or an unapproved endpoint SHALL fail with documented guidance; the guard SHALL NOT be weakened for it.
+The `agy` TUI, its headless mode, tools, language server, subagents and its Bubblewrap terminal sandbox SHALL run under the guard, with or without `HULL_COBALT_YOLO`. Their communication SHALL be limited to own-loopback TCP, pipes and connected socket pairs. A component needing a named Unix socket, a D-Bus bus, a host service or an unapproved endpoint SHALL fail with documented guidance; the guard SHALL NOT be weakened for it.
 
 #### Scenario: Interactive session in a restricted mode
 - **WHEN** the `agy` TUI starts in a PTY in offline or provider mode and quits
@@ -320,7 +320,7 @@ Provider mode SHALL set consistent uppercase and lowercase HTTP/HTTPS proxy valu
 #### Scenario: Host CA off and on
 - **WHEN** provider mode runs with host CA trust unset and then enabled with `1`
 - **THEN** the first run has no host CA mount or wrapper CA variables
-- **AND** the second has only the read-only bundle at `/antigravity-home/ca/bundle.pem` and the four CA variables pointing there
+- **AND** the second has only the read-only bundle at `/hull-home/ca/bundle.pem` and the four CA variables pointing there
 
 ### Requirement: Separate Google account and Gemini API profiles
 Provider mode SHALL require a named protected profile that describes the upstream service rather than the model brand. The base profiles SHALL be:
@@ -378,7 +378,7 @@ Restricted sessions SHALL keep `AGY_CLI_DISABLE_AUTO_UPDATE=true` and SHALL disa
 - **THEN** documentation states that this network activity happens at the provider, outside the local boundary
 
 ### Requirement: Session-owned egress resource lifecycle
-Proxy resources, setup channels, transport endpoints, configuration and local clients SHALL have unique recoverable session ownership under `io.antigravity-container.*` labels. Setup failure SHALL stop launch and remove only owned resources. Cleanup SHALL share the launcher's bounded shutdown budget and preserve the primary exit status. Proxy failure SHALL leave outbound attempts closed without changing mode.
+Proxy resources, setup channels, transport endpoints, configuration and local clients SHALL have unique recoverable session ownership under `io.hull-cobalt.*` labels. Setup failure SHALL stop launch and remove only owned resources. Cleanup SHALL share the launcher's bounded shutdown budget and preserve the primary exit status. Proxy failure SHALL leave outbound attempts closed without changing mode.
 
 #### Scenario: Concurrent sessions and setup interruption
 - **WHEN** sessions with different policies start concurrently or setup is interrupted after resource creation
@@ -474,7 +474,7 @@ Restricted preparation SHALL require Linux x86_64 or a native Linux aarch64 Podm
 - **AND** host-side platform claims or emulated x86_64 binaries cannot satisfy the native architecture check
 
 ### Requirement: Credential-free local enforcement qualification
-`--container-qualify` and a protected managed restricted launch that needs fresh evidence SHALL run a bounded credential-free gate through the production launch and guard path and SHALL write a protected report. The qualified code identity SHALL include the shared launcher core and the agent launcher part. Required denial checks SHALL have positive controls or show enforcing syscall rejection. Missing fixtures, unrelated connectivity failure, skipped checks and unavailable transport evidence SHALL fail qualification.
+`--hull-qualify` and a protected managed restricted launch that needs fresh evidence SHALL run a bounded credential-free gate through the production launch and guard path and SHALL write a protected report. The qualified code identity SHALL include the shared launcher core and the agent launcher part. Required denial checks SHALL have positive controls or show enforcing syscall rejection. Missing fixtures, unrelated connectivity failure, skipped checks and unavailable transport evidence SHALL fail qualification.
 
 #### Scenario: Mandatory IP and IPC controls
 - **WHEN** offline, mirror or provider mode is qualified
@@ -537,7 +537,7 @@ Each session proxy SHALL drop all capabilities, set no-new-privileges and have l
 - **THEN** affected outbound operations fail closed and cleanup preserves the primary exit status
 
 ### Requirement: Single protected agent profile
-All Antigravity-specific values used by the shared network, launcher and setup components SHALL come from one data-only `agent/profile.json` and its provider policy file. The agent launcher part SHALL mirror them for the launcher and SHALL be checked against them. They include wrapper and variable names, images, labels, installation files and state names, native home, command, application path (`native.exec`, the entrypoint `/usr/local/bin/antigravity-entrypoint`), executable temporary storage (`native.exec_tmp`, true), configuration variables, authentication methods and policy profiles. The profile SHALL be schema-validated, trusted-path checked and outside agent-writable mounts.
+All Antigravity-specific values used by the shared network, launcher and setup components SHALL come from one data-only `agent/profile.json` and its provider policy file. The agent launcher part SHALL mirror them for the launcher and SHALL be checked against them. They include wrapper and variable names, images, labels, installation files and state names, native home, command, application path (`native.exec`, the entrypoint `/usr/local/bin/hull-cobalt-entrypoint`), executable temporary storage (`native.exec_tmp`, true), configuration variables, authentication methods and policy profiles. The profile SHALL be schema-validated, trusted-path checked and outside agent-writable mounts.
 
 #### Scenario: Invalid or unprotected profile
 - **WHEN** the profile is missing, malformed, has duplicate or unknown keys, fails validation, or is reachable through a writable mount or escaped symlink
@@ -557,14 +557,14 @@ All Antigravity-specific values used by the shared network, launcher and setup c
 - **THEN** profile validation fails naming the field
 
 ### Requirement: Agent-neutral shared sandbox components
-The shared `launcher/`, `network/` and `setup/` components and shared tests, including the compiled guard, `tests/test_launcher.py` and `tests/fake_podman.py`, SHALL contain no agent identifiers and SHALL stay byte-identical to the reference copies in `sandbox-container`, checked by the unchanged `tests/test_alignment.py` and the per-agent SHA-256 manifest. In-container paths, the guard name and the multiplex protocol marker SHALL be agent-neutral. Host-visible images, labels, variables and installation paths SHALL come from the profile.
+The shared `launcher/`, `network/` and `setup/` components and shared tests, including the compiled guard, `tests/test_launcher.py` and `tests/fake_podman.py`, SHALL contain no agent identifiers and SHALL stay byte-identical to the reference copies in `hull-core`, checked by the unchanged `tests/test_alignment.py` and the per-agent SHA-256 manifest. In-container paths, the guard name and the multiplex protocol marker SHALL be agent-neutral. Host-visible images, labels, variables and installation paths SHALL come from the profile.
 
 #### Scenario: Shared component contains an agent identifier
 - **WHEN** a shared launcher, network or setup file contains an identifier declared by the profile outside the documented allow-list
 - **THEN** the credential-free alignment check fails
 
 #### Scenario: Shared component differs from the reference
-- **WHEN** a copied shared file differs from its SHA-256 recorded for the reference tag, or `diff -r` against a sibling `sandbox-container` checkout at that tag reports a difference
+- **WHEN** a copied shared file differs from its SHA-256 recorded for the reference tag, or `diff -r` against a sibling `hull-core` checkout at that tag reports a difference
 - **THEN** the credential-free alignment check fails
 
 #### Scenario: Unlisted file in a shared directory
@@ -670,7 +670,7 @@ A telemetry host MAY be allowed only in a base profile whose operator-run authen
 - **AND** provider help, README and the network contract state that account-mode telemetry reaches Google
 
 ### Requirement: Private runtime hierarchies admit only verified read-only masks
-Before agent code runs, the restricted bootstrap SHALL reject every nested mount below `/tmp`, `/run` and `/var/tmp`, except the engine metadata file `/run/.containerenv`, the provider runtime `/run/sandbox-egress` and `/run/secrets` when it is a `tmpfs` whose per-mount options are read-only. Provider proxies and qualification gate containers SHALL also receive the read-only `/run/secrets` mask.
+Before agent code runs, the restricted bootstrap SHALL reject every nested mount below `/tmp`, `/run` and `/var/tmp`, except the engine metadata file `/run/.containerenv`, the provider runtime `/run/hull-egress` and `/run/secrets` when it is a `tmpfs` whose per-mount options are read-only. Provider proxies and qualification gate containers SHALL also receive the read-only `/run/secrets` mask.
 
 #### Scenario: Read-only secrets mask
 - **WHEN** a restricted session starts with the read-only tmpfs mask at `/run/secrets`

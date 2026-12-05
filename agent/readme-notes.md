@@ -3,27 +3,27 @@
 ### Authentication and persistent state
 
 In shared mode, the configuration directory is mounted at
-`/antigravity-home/.gemini` below an ephemeral 512 MiB home. On native Linux
+`/hull-home/.gemini` below an ephemeral 512 MiB home. On native Linux
 it defaults to `~/.gemini`. On macOS it defaults to
-`${HOME}/.config/sandboxes/antigravity-container/config`, and on Windows to
-`%USERPROFILE%\.config\sandboxes\antigravity-container\config`.
-`ANTIGRAVITY_CONTAINER_CONFIG_DIR` can select another directory accessible
+`${HOME}/.config/hull/hull-cobalt/config`, and on Windows to
+`%USERPROFILE%\.config\hull\hull-cobalt\config`.
+`HULL_COBALT_CONFIG_DIR` can select another directory accessible
 to the launcher, using an absolute path without colon, CR or LF. Settings are
 in `antigravity-cli/settings.json` under the selected configuration directory.
 
-| `ANTIGRAVITY_CONTAINER_STATE_DIR` | State |
+| `HULL_COBALT_STATE_DIR` | State |
 | --- | --- |
 | unset or empty | Shared configuration below an ephemeral home |
-| a path | That private isolated home, mounted at `/antigravity-home` |
+| a path | That private isolated home, mounted at `/hull-home` |
 
-A nonempty `ANTIGRAVITY_CONTAINER_STATE_DIR` conflicts with
-`ANTIGRAVITY_CONTAINER_CONFIG_DIR`, must be absolute and must not overlap the
+A nonempty `HULL_COBALT_STATE_DIR` conflicts with
+`HULL_COBALT_CONFIG_DIR`, must be absolute and must not overlap the
 workspace; `.gemini` and the CA parent inside it must stay inside the home and
 be private. Earlier versions defaulted to a separate home at
-`~/.local/share/antigravity-container/home`. On desktop the setup default for
-an isolated home is `antigravity-container/state` under the same host sandbox
-root. To use an existing isolated home, set `ANTIGRAVITY_CONTAINER_STATE_DIR`
-to its path. `ANTIGRAVITY_CONTAINER_READONLY_STATE` (`1`, `true` or `yes`) mounts
+`~/.local/share/hull-cobalt/home`. On desktop the setup default for
+an isolated home is `hull-cobalt/state` under the same host sandbox
+root. To use an existing isolated home, set `HULL_COBALT_STATE_DIR`
+to its path. `HULL_COBALT_READONLY_STATE` (`1`, `true` or `yes`) mounts
 the existing configuration read-only instead; it must exist, nothing is created,
 and `agy` cannot save sign-ins or sessions in such a launch.
 
@@ -69,7 +69,7 @@ the settings file in the selected state and merge this setting into its JSON obj
 Export `GEMINI_API_KEY` in the calling shell, then run:
 
 ```bash
-antigravity-container -p "Describe this repository" --print-timeout 60s
+hull-cobalt -p "Describe this repository" --print-timeout 60s
 ```
 
 The wrapper forwards an existing key by name in unrestricted mode when the
@@ -82,7 +82,7 @@ are outside this version's scope.
 
 On Windows, set `$env:GEMINI_API_KEY` before starting the wrapper.
 Use a path inside the Podman Machine distribution for
-`ANTIGRAVITY_CONTAINER_CONFIG_DIR` and `ANTIGRAVITY_CONTAINER_STATE_DIR`.
+`HULL_COBALT_CONFIG_DIR` and `HULL_COBALT_STATE_DIR`.
 The default managed command keeps account tokens in the host-backed
 configuration directory above. See [desktop setup and recovery](docs/setup.md#macos-and-windows-with-podman-machine).
 
@@ -96,14 +96,14 @@ configuration directory above. See [desktop setup and recovery](docs/setup.md#ma
 
 ### Permissions
 
-`ANTIGRAVITY_YOLO` accepts `1`, `true` or `yes`, and `0`, `false` or `no`,
+`HULL_COBALT_YOLO` accepts `1`, `true` or `yes`, and `0`, `false` or `no`,
 ignoring case. An unset or empty value leaves native approvals enabled.
 Unsupported values stop before image operations. Shell mode validates the
 setting and starts Bash without agy arguments.
 
 ```bash
-antigravity-container -p 'Check the project'
-ANTIGRAVITY_YOLO=1 antigravity-container -p 'Check the project'
+hull-cobalt -p 'Check the project'
+HULL_COBALT_YOLO=1 hull-cobalt -p 'Check the project'
 ```
 
 YOLO adds Google's `--dangerously-skip-permissions` without modifying saved
@@ -153,7 +153,7 @@ The library contains a generated `/toolchains/toolchains.md` with the usage
 rules and every installed toolchain, plus a machine-readable
 `/toolchains/index.json`. Add one line to the project's `GEMINI.md` or
 `AGENTS.md`, or to `GEMINI.md` in the selected configuration directory
-(`/antigravity-home/.gemini/GEMINI.md` in the session). The `agy` binary names
+(`/hull-home/.gemini/GEMINI.md` in the session). The `agy` binary names
 both files. Which ones it loads was
 not verified without credentials.
 
@@ -172,13 +172,13 @@ The binary belongs to the read-only image. To update, preserve the current
 image and explicitly rebuild:
 
 ```bash
-podman tag localhost/antigravity-cli:latest localhost/antigravity-cli:previous
-ANTIGRAVITY_CONTAINER_MAINTENANCE=1 antigravity-container --container-build
+podman tag localhost/hull-cobalt:latest localhost/hull-cobalt:previous
+HULL_COBALT_MAINTENANCE=1 hull-cobalt --hull-build
 # Roll back the executable and toolchain:
-ANTIGRAVITY_CONTAINER_IMAGE=localhost/antigravity-cli:previous antigravity-container --version
+HULL_COBALT_IMAGE=localhost/hull-cobalt:previous hull-cobalt --version
 ```
 
-An absent image is built only with `ANTIGRAVITY_CONTAINER_MAINTENANCE=1`.
+An absent image is built only with `HULL_COBALT_MAINTENANCE=1`.
 Explicit builds keep the layer cache; a changed recorded version or checksum in
 `Containerfile` invalidates the download layers, so the build downloads the
 recorded artifacts again and verifies their checksums. The build prints CLI and OpenSpec versions and binary architecture. It installs the
@@ -193,7 +193,7 @@ pinned, so builds are not bit-for-bit reproducible.
    and any new `OPENSPEC_VERSION` or base digest (from
    `podman image inspect --format '{{.Digest}}'` after pulling
    `docker.io/library/node:22-bookworm-slim`) in `Containerfile`.
-3. Rebuild with `--container-build` and check `agy --version` and
+3. Rebuild with `--hull-build` and check `agy --version` and
    `openspec --version`.
 4. Update `tested.cli` in `agent/policies/default.json` to the same version
    (`tests/test_image_pins.py` checks it), remeasure the Google hosts, rerun
