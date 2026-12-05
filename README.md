@@ -1,11 +1,11 @@
 <!-- Generated from hull-core docs/templates/README.md.tmpl. Put wrapper-specific notes in agent/readme-notes.md. -->
 # hull-cobalt
 
-*Hardened Unprivileged Landlock Launcher for Google Antigravity.*
+*Hardened Unprivileged Landlock Launcher for Antigravity CLI.*
 
-> `hull-cobalt` is an independent project and is not affiliated with or endorsed by Google. Google Antigravity is named only to identify the software this launcher runs.
+> `hull-cobalt` is an independent project and is not affiliated with or endorsed by Google LLC or its affiliates. Antigravity CLI is named only to identify the software this launcher runs.
 
-`hull-cobalt` runs `agy` (Google Antigravity) inside a read-only, rootless Podman container with restricted networking (Landlock + seccomp), local qualification, resource budgets, a shared host toolchain library, optional dependency mirroring, and a private container engine for container-based tests.
+`hull-cobalt` runs `agy` (Antigravity CLI) inside a read-only, rootless Podman container with restricted networking (Landlock + seccomp), local qualification, resource budgets, a shared host toolchain library, optional dependency mirroring, and a private container engine for container-based tests.
 
 ## Quick Start
 

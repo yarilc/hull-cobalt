@@ -6,7 +6,7 @@
   "env_prefix": "HULL_COBALT",
   "label_namespace": "io.hull-cobalt",
   "identifiers": ["hull-cobalt", "hull_cobalt", "antigravity", "agy", "gemini"],
-  "harness": {"name": "Google Antigravity", "vendor": "Google"},
+  "harness": {"name": "Antigravity CLI", "vendor": "Google LLC"},
   "images": {
     "agent": "localhost/hull-cobalt",
     "proxy": "localhost/hull-cobalt-egress",
