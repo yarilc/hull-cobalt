@@ -43,6 +43,10 @@ cd /path/to/my-project
 antigravity-container
 ```
 
+Both setup modes ask for the Podman Machine's CPU count and memory. To change
+either value on an existing machine, follow setup's manual removal guidance
+and rerun setup. Removing the machine deletes its guest-resident data.
+
 ### Windows (PowerShell 5.1 / 7)
 
 Prerequisites: `podman.exe` (Podman 6.0+ recommended for host CA import), WSL, and PowerShell script execution enabled (`RemoteSigned`). Stop `podman-machine-default` if it is running; `--container-install` initializes and manages the shared dedicated `sandboxes` Podman Machine automatically and persists wrapper state, shared directories, mirror profiles, preferences, and toolchain recipes on Windows under `%USERPROFILE%\.config\sandboxes\` with user-only NTFS permissions (see [docs/windows.md](docs/windows.md)):
@@ -312,4 +316,4 @@ The launch service must be a same-host Unix endpoint such as `unix:///run/user/1
 
 **Contracts & maintainers:** [Setup reference](docs/setup.md) · [Network contract](docs/network-contract.md) · [Validation record](docs/validation.md)
 
-Shared components and user guides adopted from `sandbox-container` `sandbox-ref-57`.
+Shared components and user guides adopted from `sandbox-container` `sandbox-ref-58`.

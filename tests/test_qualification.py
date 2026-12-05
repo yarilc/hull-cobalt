@@ -175,7 +175,7 @@ class QualificationContracts(unittest.TestCase):
                     hardening=dict(capabilities=[], no_new_privs=True, pids=128, memory=268435456,
                                    enforced=['memory', 'pids'], process='cgroup',
                                    agent=dict(capabilities=[], no_new_privs=True, enforced=['cpu', 'memory', 'pids'],
-                                              process='cgroup', memory=4294967296, nano_cpus=2000000000, pids=512, timeout=0)))
+                                              process='cgroup', memory=6442450944, nano_cpus=4000000000, pids=1024, timeout=0)))
 
     def report(self):
         identity = self.identity()
@@ -191,7 +191,7 @@ class QualificationContracts(unittest.TestCase):
                        lambda r:r.update(extra='ignored'), lambda r:r.update(fingerprint='0'*64),
                        lambda r:r['identity']['hardening'].update(memory=0),
                        lambda r:r['identity']['hardening'].update(no_new_privs=1),
-                       lambda r:r['identity']['hardening']['agent'].update(pids=1024),
+                       lambda r:r['identity']['hardening']['agent'].update(pids=2048),
                        lambda r:r['identity']['hardening']['agent'].update(timeout=60),
                        lambda r:r.update(reusable='true')):
             value = copy.deepcopy(report); mutate(value)
@@ -1080,13 +1080,13 @@ class QualificationContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=test_setting('TEST_TMPDIR')) as temporary:
             base = Path(temporary)
             membership = base / 'membership'
-            def write(memory='4294967296', pids='512', cpu='200000 100000', cgroup='0::/'):
+            def write(memory='6442450944', pids='1024', cpu='400000 100000', cgroup='0::/'):
                 membership.write_text(cgroup + '\n')
                 for key, value in (('memory.max', memory), ('pids.max', pids), ('cpu.max', cpu)):
                     (base / key).write_text(value + '\n')
             write()
             namespace['effective_budgets'](budgets, base, membership)
-            for change in (dict(memory='max'), dict(pids='513'), dict(cpu='max 100000'), dict(cpu='100000 100000'),
+            for change in (dict(memory='max'), dict(pids='1025'), dict(cpu='max 100000'), dict(cpu='100000 100000'),
                            dict(cgroup='0::/user.slice')):
                 with self.subTest(change=change):
                     write(**change)
@@ -1119,7 +1119,7 @@ class QualificationContracts(unittest.TestCase):
                 limits.write_text('Limit Soft Limit Hard Limit Units\nMax open files 1024 1024 files\n'
                                   f'Max processes {soft} {hard} processes\n')
             write(pids='max')
-            rlimit(512, 512)
+            rlimit(1024, 1024)
             namespace['effective_budgets'](fallback, base, membership, limits)
             (base / 'pids.max').unlink()
             namespace['effective_budgets'](fallback, base, membership, limits)
@@ -1130,8 +1130,8 @@ class QualificationContracts(unittest.TestCase):
             limits.write_text('Max open files 1024 1024 files\n')
             with self.assertRaises(AssertionError):
                 namespace['effective_budgets'](fallback, base, membership, limits)
-            rlimit(512, 512)
-            write(pids='512')
+            rlimit(1024, 1024)
+            write(pids='1024')
             with self.assertRaises(AssertionError):
                 namespace['effective_budgets'](fallback, base, membership, limits)
 
@@ -1148,7 +1148,7 @@ class QualificationContracts(unittest.TestCase):
         new_boot = dict(identity, security={'boot': str(uuid.uuid4())})
         mirror = dict(new_boot, mode='mirror')
         new_budget = copy.deepcopy(mirror)
-        new_budget['hardening']['agent']['pids'] = 1024
+        new_budget['hardening']['agent']['pids'] = 2048
         gate = unittest.mock.Mock()
         gate.deadline = time.monotonic() + 10
         env = {'CONTAINER_HOST': 'unix:///some/socket', name('NETWORK'): 'offline'}
@@ -1464,17 +1464,17 @@ class QualificationRuntime(unittest.TestCase):
         self.assertEqual(len(paths),1)
         report=json.loads(paths[0].read_text())
         self.assertEqual(report['identity']['hardening']['memory'],268435456)
-        self.assertEqual(report['identity']['hardening']['agent']['pids'],512)
+        self.assertEqual(report['identity']['hardening']['agent']['pids'],1024)
         result=self.command('--container-shell',input='printf qualified-startup-ok\n')
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertIn('qualified-startup-ok',result.stdout)
         # An exported budget that differs from the qualified one needs requalification.
-        self.env[real_env('PIDS_LIMIT')]='1024'
+        self.env[real_env('PIDS_LIMIT')]='2048'
         result=self.command('--container-shell',input='touch agent-started\n')
         self.assertNotEqual(result.returncode,0)
         self.assertIn('agent budgets/lifetime',result.stderr)
         self.assertFalse((self.project/'agent-started').exists())
-        self.env[real_env('PIDS_LIMIT')]='512'
+        self.env[real_env('PIDS_LIMIT')]='1024'
         result=self.command('--container-shell',input='printf explicit-default-ok\n')
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         del self.env[real_env('PIDS_LIMIT')]

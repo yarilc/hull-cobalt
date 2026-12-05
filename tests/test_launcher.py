@@ -236,11 +236,11 @@ class LauncherCase(unittest.TestCase):
         return create[next(i for i, a in enumerate(create) if a.startswith('CONTAINER_NAME=')) + 2:]
 
     @staticmethod
-    def step(limit=512):
+    def step(limit=1024):
         # The process rlimit step: /bin/sh sets the limit, then executes the entry program.
         return ['-c', f'{{ ulimit -u {limit} 2>/dev/null || ulimit -p {limit}; }} && exec "$0" "$@"']
 
-    def has_step(self, create, limit=512):
+    def has_step(self, create, limit=1024):
         return self.created_command(create)[:2] == self.step(limit)
 
     def wait_marker(self, proc, suffix):
@@ -655,7 +655,7 @@ class LauncherArgumentTests(LauncherCase):
                 result = self.run_wrapper(FAKE_CONTROLLERS=controllers, FAKE_KERNEL=kernel)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 create = self.create()
-                self.assertEqual('--pids-limit=512' in create, mechanism == 'cgroup')
+                self.assertEqual('--pids-limit=1024' in create, mechanism == 'cgroup')
                 self.assertEqual(self.has_step(create), mechanism == 'rlimit')
                 self.assertNotIn('--ulimit', create)
                 self.assertEqual(agent_budgets.fallback_reason(kernel) in result.stderr, mechanism == 'none')
@@ -670,7 +670,7 @@ class LauncherArgumentTests(LauncherCase):
                 create = self.create()
                 self.assertEqual(any(a.startswith('--memory=') for a in create), 'memory' in delegated)
                 self.assertEqual(any(a.startswith('--cpus=') for a in create), 'cpu' in delegated)
-                self.assertEqual('--pids-limit=512' in create, 'pids' in delegated)
+                self.assertEqual('--pids-limit=1024' in create, 'pids' in delegated)
                 self.assertEqual(self.has_step(create),
                                  agent_budgets.process_mechanism(delegated, '6.6.87.2') == 'rlimit')
                 for controller in {'memory', 'cpu', 'pids'} - set(delegated):
@@ -898,10 +898,10 @@ class LauncherHostStateTests(LauncherCase):
         notices = {'memory': 'agent memory budget not enforced: cgroup controller memory',
                    'cpu': 'agent CPU budget not enforced: cgroup controller cpu',
                    'pids': 'agent process budget not enforced: cgroup controller pids'}
-        rlimit_notice = ('agent process budget enforced through the process rlimit (512 tasks of the session user, '
+        rlimit_notice = ('agent process budget enforced through the process rlimit (1024 tasks of the session user, '
                          'threads included): cgroup controller pids is not delegated')
         old_kernel = 'kernel 5.13.19 counts the process rlimit per user, not per container'
-        flags = {'memory': '--memory=4294967296', 'cpu': '--cpus=2', 'pids': '--pids-limit=512'}
+        flags = {'memory': '--memory=6442450944', 'cpu': '--cpus=4', 'pids': '--pids-limit=1024'}
         # Without pids, a kernel from 5.14 counts the process rlimit per container: the
         # fallback applies. An older or unrecognized kernel leaves the budget unenforced.
         for kernel, fallback, reason in (('6.6.87.2-microsoft-standard-WSL2', True, ''),
@@ -940,14 +940,14 @@ class LauncherHostStateTests(LauncherCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         create = self.create()
         self.assertFalse(any(a.startswith(('--memory=', '--cpus=')) for a in create))
-        self.assertNotIn('--pids-limit=512', create)
+        self.assertNotIn('--pids-limit=1024', create)
         self.assertIn('--pids-limit=-1', create)
         self.assertNotIn('--ulimit', create)
         self.assertTrue(self.has_step(create))
         manager = 'the rootless engine uses the cgroupfs cgroup manager, which applies no cgroup limits'
         for budget in ('memory', 'CPU'):
             self.assertIn(f'agent {budget} budget not enforced: {manager}', result.stderr)
-        self.assertIn('agent process budget enforced through the process rlimit (512 tasks of the session user, '
+        self.assertIn('agent process budget enforced through the process rlimit (1024 tasks of the session user, '
                       'threads included): ' + manager, result.stderr)
         self.log.unlink(missing_ok=True)
         result = self.run_wrapper(FAKE_CONTROLLERS='[cpu memory pids]', FAKE_CGROUP_MANAGER='cgroupfs',
@@ -982,9 +982,9 @@ class LauncherHostStateTests(LauncherCase):
                 self.assertFalse(any(c[0] in ('create', 'build', 'image') for c in self.calls()))
         # A delegated controller whose limit the engine drops still stops the launch;
         # an unenforced limit that unexpectedly appears is rejected too.
-        for controllers, reported in (('[memory pids]', '0 0 512'), ('[memory pids]', '4294967296 2000000000 512'),
-                                      ('[cpu memory]', '4294967296 2000000000 512'),
-                                      ('[cpu memory]', '4294967296 2000000000 2048')):
+        for controllers, reported in (('[memory pids]', '0 0 1024'), ('[memory pids]', '6442450944 4000000000 1024'),
+                                      ('[cpu memory]', '6442450944 4000000000 1024'),
+                                      ('[cpu memory]', '6442450944 4000000000 2048')):
             with self.subTest(controllers=controllers, reported=reported):
                 self.log.unlink(missing_ok=True)
                 result = self.run_wrapper(FAKE_CONTROLLERS=controllers, FAKE_AGENT_BUDGETS=reported)
@@ -1834,7 +1834,7 @@ save(root / 'setup.json', value)
                     proxy = any(a.startswith('io.fixture-shell.egress=') for a in create)
                     self.assertEqual('--pids-limit=128' in create, proxy)
                     self.assertEqual('--memory=256m' in create, proxy)
-                    agent = ('--memory=4294967296', '--cpus=2', '--pids-limit=512')
+                    agent = ('--memory=6442450944', '--cpus=4', '--pids-limit=1024')
                     for option in agent:
                         self.assertEqual(option in create, not proxy)
                     self.assertFalse(any(a == '--timeout' for a in create))
@@ -2142,25 +2142,62 @@ class LauncherEngineTests(LauncherCase):
                 hosts = Path(str(self.log) + '.hosts').read_text()
                 self.assertIn('127.0.0.1\tlocalhost\n', hosts)
                 self.assertIn('127.0.0.1\t' + 'a' * 12 + ' my-project-', hosts)
-                self.assertIn('the session budgets apply to it as well', result.stderr)
-                # The engine gets the session budgets, verified like the agent's (design D7).
-                budgets = [arg for arg in create if arg.startswith(('--memory=', '--cpus=', '--pids-limit='))]
-                self.assertTrue(budgets)
-                self.assertEqual(budgets, [arg for arg in run if arg.startswith(('--memory=', '--cpus=', '--pids-limit='))])
+                self.assertIn('selected budgets are 2 CPUs, 4294967296 bytes of memory and 921 tasks',
+                              result.stderr)
+                budgets = ('--memory=', '--cpus=', '--pids-limit=')
+                self.assertEqual([arg for arg in create if arg.startswith(budgets)],
+                                 ['--memory=6442450944', '--cpus=4', '--pids-limit=1024'])
+                self.assertEqual([arg for arg in run if arg.startswith(budgets)],
+                                 ['--memory=4294967296', '--cpus=2', '--pids-limit=921'])
+
+    def test_engine_budgets_scale_with_the_sandbox_and_warn_when_adjusted(self):
+        image_env = self.image_library()
+        cases = (
+            ('8', '12g', '2048', '6', 10 << 30, 1843, ()),
+            ('3.25', '2561m', '144', '1.250', 513 << 20, 129, ()),
+            ('3', '2560m', '143', '1', 512 << 20, 128, ()),
+            ('2.5', '2g', '100', '1', 512 << 20, 128,
+             ('CPU budget adjusted (sandbox 2.5, calculated 0.500, selected 1)',
+              'memory budget adjusted (sandbox 2147483648 bytes, calculated 0 bytes, selected 536870912 bytes)',
+              'PID budget adjusted (sandbox 100, calculated 90, selected 128)')),
+            ('0.5', '256m', '128', '0.500', 256 << 20, 128,
+             ('CPU budget adjusted (sandbox 0.5, calculated -1.500, selected 0.500)',
+              'memory budget adjusted (sandbox 268435456 bytes, calculated -1879048192 bytes, selected 268435456 bytes)',
+              'PID budget adjusted (sandbox 128, calculated 115, selected 128)')),
+        )
+        for cpu, memory, pids, engine_cpu, engine_memory, engine_pids, warnings in cases:
+            with self.subTest(cpu=cpu, memory=memory, pids=pids):
+                self.log.unlink(missing_ok=True)
+                result = self.run_wrapper('-c', 'true', FIXTURE_SHELL_CPU_LIMIT=cpu,
+                                          FIXTURE_SHELL_MEMORY_LIMIT=memory, FIXTURE_SHELL_PIDS_LIMIT=pids,
+                                          **image_env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                run, create = self.engine_run(), self.create()
+                self.assertIn(f'--cpus={cpu}', create)
+                self.assertIn(f'--pids-limit={pids}', create)
+                self.assertIn(f'--cpus={engine_cpu}', run)
+                self.assertIn(f'--memory={engine_memory}', run)
+                self.assertIn(f'--pids-limit={engine_pids}', run)
+                prefix = 'WARNING: container engine '
+                self.assertEqual([line.split(prefix, 1)[1] for line in result.stderr.splitlines() if prefix in line],
+                                 list(warnings))
 
     def test_no_engine_without_images_or_without_the_library(self):
         # session-container-engine: Library without images / Library mount disabled.
-        result = self.run_wrapper('-c', 'true')
+        small = dict(FIXTURE_SHELL_CPU_LIMIT='1', FIXTURE_SHELL_MEMORY_LIMIT='256m', FIXTURE_SHELL_PIDS_LIMIT='64')
+        result = self.run_wrapper('-c', 'true', **small)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIsNone(self.engine_run())
+        self.assertNotIn('WARNING: container engine ', result.stderr)
         unsets = [a for i, a in enumerate(self.create()[1:]) if self.create()[i] == '--unsetenv']
         self.assertIn('CONTAINER_HOST', unsets)
         self.assertIn('DOCKER_HOST', unsets)
         engine_env = self.image_library()
         self.log.unlink()
-        result = self.run_wrapper('-c', 'true', FIXTURE_SHELL_TOOLCHAINS='0', **engine_env)
+        result = self.run_wrapper('-c', 'true', FIXTURE_SHELL_TOOLCHAINS='0', **small, **engine_env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIsNone(self.engine_run())
+        self.assertNotIn('WARNING: container engine ', result.stderr)
         self.assertFalse([arg for arg in self.create() if arg.startswith('CONTAINER_HOST=')])
 
     def test_engine_failures_stop_the_launch_before_the_session(self):
@@ -2200,22 +2237,35 @@ class LauncherEngineTests(LauncherCase):
     def test_engine_budgets_follow_the_agent_rules(self):
         # session-container-engine: Engine budgets / Delegated controllers / Cgroupfs engine.
         engine_env = self.image_library()
-        for manager, kernel in (('systemd', '6.6.87.2-microsoft-standard-WSL2'), ('cgroupfs', '6.6.87.2'),
-                                ('cgroupfs', '5.4.0')):
-            with self.subTest(manager=manager, kernel=kernel):
+        for manager, kernel, controllers in (('systemd', '6.6.87.2', '[cpu memory pids]'),
+                                             ('systemd', '6.6.87.2', '[memory pids]'),
+                                             ('systemd', '6.6.87.2', '[cpu memory]'),
+                                             ('cgroupfs', '6.6.87.2', '[cpu memory pids]'),
+                                             ('cgroupfs', '5.4.0', '[cpu memory pids]')):
+            with self.subTest(manager=manager, kernel=kernel, controllers=controllers):
                 self.log.unlink(missing_ok=True)
-                result = self.run_wrapper('-c', 'true', FAKE_CGROUP_MANAGER=manager, FAKE_KERNEL=kernel, **engine_env)
+                result = self.run_wrapper('-c', 'true', FAKE_CGROUP_MANAGER=manager, FAKE_KERNEL=kernel,
+                                          FAKE_CONTROLLERS=controllers, **engine_env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 run, create = self.engine_run(), self.create()
-                budget = ('--memory=', '--cpus=', '--pids-limit=')
-                self.assertEqual([a for a in run if a.startswith(budget)], [a for a in create if a.startswith(budget)])
-                self.assertEqual('--memory=4294967296' in run, manager == 'systemd')
+                delegated = controllers[1:-1].split() if manager == 'systemd' else []
+                for resource, option in (('memory', '--memory=4294967296'), ('cpu', '--cpus=2')):
+                    self.assertEqual(option in run, resource in delegated)
+                    notice = 'memory' if resource == 'memory' else 'CPU'
+                    self.assertEqual(f'container engine {notice} budget not enforced:' in result.stderr,
+                                     resource not in delegated)
+                self.assertEqual('--pids-limit=921' in run, 'pids' in delegated)
+                self.assertEqual('--pids-limit=-1' in run, 'pids' not in delegated)
                 # On the process rlimit fallback the engine's entrypoint sets the limit
                 # given after the port; the engine applies no process rlimit.
-                fallback = manager == 'cgroupfs' and kernel != '5.4.0'
+                fallback = 'pids' not in delegated and kernel != '5.4.0'
+                self.assertEqual('container engine process budget enforced through the process rlimit (921 tasks'
+                                 in result.stderr, fallback)
+                self.assertEqual('container engine process budget not enforced:' in result.stderr,
+                                 'pids' not in delegated and not fallback)
                 self.assertNotIn('--ulimit', run)
                 self.assertEqual(run[run.index('localhost/fixture-shell-engine:latest') + 1:],
-                                 ['2375', '512'] if fallback else ['2375'])
+                                 ['2375', '921'] if fallback else ['2375'])
                 self.assertEqual(self.has_step(create), fallback)
                 self.assertEqual(['exec', '--user', 'podman', self.ENGINE, 'grep', '^Max processes ', '/proc/1/limits']
                                  in self.calls(), fallback)
@@ -2229,7 +2279,8 @@ class LauncherEngineTests(LauncherCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for env, message in (
                 ({'FAKE_ENGINE_LIMIT': '63948 63948'}, 'does not run with the process rlimit fallback'),
-                ({'FAKE_ENGINE_LIMIT': '512 1024'}, 'does not run with the process rlimit fallback'),
+                ({'FAKE_ENGINE_LIMIT': '921 1024'}, 'does not run with the process rlimit fallback'),
+                ({'FAKE_ENGINE_LIMIT': '1024 1024'}, 'does not run with the process rlimit fallback'),
                 ({'FAKE_ENGINE_LIMIT': '256 256'}, 'does not run with the process rlimit fallback'),
                 ({'FAKE_ENGINE_LIMIT': 'missing'}, 'cannot read the process rlimit of the container engine'),
                 ({'FAKE_ENGINE_COMMAND': json.dumps(['/usr/local/bin/sandbox-engine-start', '2375'])},
@@ -2238,10 +2289,10 @@ class LauncherEngineTests(LauncherCase):
                  'container engine resource budgets were not applied'),
                 # An engine still started under --init, or by its services directly.
                 ({'FAKE_ENGINE_COMMAND': json.dumps(['/run/podman-init', '--', '/usr/local/bin/sandbox-engine-start',
-                                                      '2375', '512'])}, 'container engine resource budgets were not applied'),
-                ({'FAKE_ENGINE_COMMAND': json.dumps(['/usr/local/bin/sandbox-engine', '2375', '512'])},
+                                                      '2375', '921'])}, 'container engine resource budgets were not applied'),
+                ({'FAKE_ENGINE_COMMAND': json.dumps(['/usr/local/bin/sandbox-engine', '2375', '921'])},
                  'container engine resource budgets were not applied'),
-                ({'FAKE_ENGINE_BUDGETS': '0 0 -1 [RLIMIT_NPROC=512:512,]'},
+                ({'FAKE_ENGINE_BUDGETS': '0 0 -1 [RLIMIT_NPROC=921:921,]'},
                  'container engine resource budgets were not applied')):
             with self.subTest(env=env):
                 self.log.unlink(missing_ok=True)
@@ -2441,8 +2492,8 @@ class LauncherCreationTests(LauncherCase):
                         self.assert_agent_dev_layout(create)
 
     def test_ignored_budgets_stop_before_start_and_remove_owned_container(self):
-        for reported in ('0 0 0', '4294967296 2000000000 0', '4294967296 0 512', '0 2000000000 512',
-                         '4294967296 2000000000 513', ''):
+        for reported in ('0 0 0', '6442450944 4000000000 0', '6442450944 0 1024', '0 4000000000 1024',
+                         '6442450944 4000000000 1025', ''):
             with self.subTest(reported=reported):
                 self.log.unlink(missing_ok=True)
                 result = self.run_wrapper(FAKE_AGENT_BUDGETS=reported)
@@ -2454,20 +2505,20 @@ class LauncherCreationTests(LauncherCase):
         # The process rlimit fallback (set-process-limits-inside-containers): no cgroup limit,
         # no engine process rlimit at or below the budget, and the created command starts
         # with the step that sets the budget. Each failure removes only the owned container.
-        configured = '4294967296 2000000000 '
+        configured = '6442450944 4000000000 '
         shell = ['/run/podman-init', '--', '/bin/sh', *self.step(), '/bin/bash']
         for reported, command in (
-                (configured + '-1 [RLIMIT_NPROC=512:512,]', None),
+                (configured + '-1 [RLIMIT_NPROC=1024:1024,]', None),
                 (configured + '-1 [RLIMIT_NPROC=256:63948,]', None),
-                (configured + '-1 [RLIMIT_NPROC=63948:512,]', None),
+                (configured + '-1 [RLIMIT_NPROC=63948:1024,]', None),
                 (configured + '-1 [RLIMIT_NPROC=63948:63948,RLIMIT_NPROC=100:100,]', None),
-                (configured + '512 []', None), (configured + '-1 RLIMIT_NPROC=63948:63948', None),
+                (configured + '1024 []', None), (configured + '-1 RLIMIT_NPROC=63948:63948', None),
                 (configured + '-1 [RLIMIT_NPROC=63948:63948]', None), (configured + '-1', None),
                 (configured + '-1 [] extra', None),
                 (configured + '-1 []', ['/run/podman-init', '--', '/bin/bash']),
                 (configured + '-1 []', ['/bin/sh', *self.step(), '/bin/bash']),
                 (configured + '-1 []', [*shell[:3], *self.step(256), '/bin/bash']),
-                (configured + '-1 []', [*shell[:4], 'ulimit -u 512 && exec "$0" "$@"', '/bin/bash']),
+                (configured + '-1 []', [*shell[:4], 'ulimit -u 1024 && exec "$0" "$@"', '/bin/bash']),
                 (configured + '-1 []', [*shell[:5], '/usr/local/bin/other']),
                 (configured + '-1 []', shell[:4]), (configured + '-1 []', [])):
             with self.subTest(fallback=reported, command=command):
@@ -2486,8 +2537,8 @@ class LauncherCreationTests(LauncherCase):
                 ('[cpu memory]', '6.6.87.2', configured + '-1 [RLIMIT_NOFILE=1024:1024,]'),
                 ('[cpu memory]', '6.6.87.2', configured + '0 []'),
                 ('[cpu memory]', '6.6.87.2', configured + '-1 [RLIMIT_NPROC=63948:63948,]'),
-                ('[cpu memory]', '6.6.87.2', configured + '-1 [RLIMIT_NPROC=513:18446744073709551615,]'),
-                ('[cpu memory pids]', '6.6.87.2', configured + '512 [RLIMIT_NPROC=63948:63948,]'),
+                ('[cpu memory]', '6.6.87.2', configured + '-1 [RLIMIT_NPROC=1025:18446744073709551615,]'),
+                ('[cpu memory pids]', '6.6.87.2', configured + '1024 [RLIMIT_NPROC=63948:63948,]'),
                 ('[cpu memory]', '5.10.0', configured + '-1 [RLIMIT_NPROC=63948:63948,]')):
             with self.subTest(accepted=reported, controllers=controllers):
                 self.log.unlink(missing_ok=True)
@@ -3149,7 +3200,7 @@ class AgentProfileSettingsTests(unittest.TestCase):
     def test_process_rlimit_step_wraps_the_agent_program_and_the_proxy(self):
         # set-process-limits-inside-containers, design D2: in unrestricted agent mode the
         # profile's agent program replaces the image entrypoint behind the step.
-        step = ['-c', '{ ulimit -u 512 2>/dev/null || ulimit -p 512; } && exec "$0" "$@"']
+        step = ['-c', '{ ulimit -u 1024 2>/dev/null || ulimit -p 1024; } && exec "$0" "$@"']
         result = self.run_agent('--first', FIXTURE_AGENT_NETWORK='unrestricted', FAKE_CONTROLLERS='[cpu memory]')
         create = self.session_create(result)
         self.assertEqual(create[create.index('--entrypoint') + 1], '/bin/sh')

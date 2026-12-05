@@ -227,7 +227,7 @@ class SetupWrapperTests(unittest.TestCase):
                 self.assertEqual(self.PROVIDER_NOTICE in output, first, output)
                 for line in ('network: provider', 'auth: account', 'protected profile: google-account',
                              'yolo: True', 'config_dir: ' + str(self.home / CONFIG_HOME),
-                             'memory_limit: 4g', 'cpu_limit: 2', 'pids_limit: 512', 'trust_ca: False',
+                             'memory_limit: 6g', 'cpu_limit: 4', 'pids_limit: 1024', 'trust_ca: False',
                              'Injected refresh failure after selecting a candidate'):
                     self.assertIn(line, output)
                 for prompt in ('Protected native installation directory', 'Network mode', 'Authentication method',
@@ -300,7 +300,7 @@ class SetupWrapperTests(unittest.TestCase):
         self.assertTrue(value['worktree'])
         self.assertTrue(value['yolo'])
         self.assertEqual(value['run_timeout'], '30')
-        self.assertEqual((value['memory_limit'], value['cpu_limit'], value['pids_limit']), ('4g', '2', '512'))
+        self.assertEqual((value['memory_limit'], value['cpu_limit'], value['pids_limit']), ('6g', '4', '1024'))
         self.assertEqual((value['trust_ca'], value['ca_bundle']), (True, str(bundle)))
         saved = preferences.read_bytes()
         self.assertEqual(json.loads(saved)['auth'], 'gemini')
@@ -309,11 +309,11 @@ class SetupWrapperTests(unittest.TestCase):
         record = installation / 'network-acknowledgements.json'
         self.assertEqual(json.loads(record.read_text()), ['provider'])
 
-        changed_budgets = [('Agent memory limit', '6g'), ('Agent CPU limit', '1'), ('Agent process limit', '256')]
+        changed_budgets = [('Agent memory limit', '7g'), ('Agent CPU limit', '1'), ('Agent process limit', '256')]
         code, output = pty_run(command + [json.dumps(request | {'fail_smoke': True})],
                                env, project, changed_budgets)
         self.assertEqual(code, 1, output)
-        for line in ('memory_limit: 6g', 'cpu_limit: 1', 'pids_limit: 256', 'synthetic candidate smoke failure'):
+        for line in ('memory_limit: 7g', 'cpu_limit: 1', 'pids_limit: 256', 'synthetic candidate smoke failure'):
             self.assertIn(line, output)
         self.assertNotIn(self.PROVIDER_NOTICE, output)
         self.assertEqual((installation / 'current').resolve(strict=True), current)
@@ -355,7 +355,7 @@ class SetupWrapperTests(unittest.TestCase):
         self.assertFalse(any(c['args'][0] in ('build', 'pull', 'tag') for c in self.calls()))
 
     def test_setup_plan_names_unenforced_budgets_without_a_question(self):
-        rlimit = ('agent process budget enforced through the process rlimit (512 tasks of the session user, '
+        rlimit = ('agent process budget enforced through the process rlimit (1024 tasks of the session user, '
                   'threads included): cgroup controller pids is not delegated')
         for controllers, kernel, notices in (
                 ('[memory pids]', None, ['agent CPU budget not enforced: cgroup controller cpu']),
@@ -368,7 +368,7 @@ class SetupWrapperTests(unittest.TestCase):
                  ['enforced agent budgets: none',
                   'agent memory budget not enforced: the rootless engine uses the cgroupfs cgroup manager',
                   'agent CPU budget not enforced: the rootless engine uses the cgroupfs cgroup manager',
-                  'agent process budget enforced through the process rlimit (512 tasks of the session user, '
+                  'agent process budget enforced through the process rlimit (1024 tasks of the session user, '
                   'threads included): the rootless engine uses the cgroupfs cgroup manager'])):
             with self.subTest(controllers=controllers, kernel=kernel):
                 env = self.env | {name('NETWORK'): 'provider', 'SETUP_TEST_MISSING': '1',

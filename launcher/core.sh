@@ -96,9 +96,9 @@ Environment:
   @P@_CA_BUNDLE      CA bundle file to trust (default: first of
                                    /etc/ssl/certs/ca-certificates.crt and
                                    /etc/pki/tls/certs/ca-bundle.crt)
-  @P@_MEMORY_LIMIT   shell memory, integer with k/m/g unit (default: 4g)
-  @P@_CPU_LIMIT      shell CPUs, up to 3 decimals (default: 2)
-  @P@_PIDS_LIMIT     shell process limit (default: 512)
+  @P@_MEMORY_LIMIT   shell memory, integer with k/m/g unit (default: 6g)
+  @P@_CPU_LIMIT      shell CPUs, up to 3 decimals (default: 4)
+  @P@_PIDS_LIMIT     shell process limit (default: 1024)
                                    Budgets cannot be disabled; managed launches use
                                    the values saved by setup unless exported
   @P@_RUN_TIMEOUT    container lifetime in whole seconds
@@ -412,9 +412,9 @@ core_settings() {
     # Agent budgets and lifetime. network/agent_budgets.py implements the same
     # rules for setup and qualification; unrestricted installs may lack host Python.
     # Only an unset budget selects its default; no value disables a budget.
-    memory_text=${cfg_MEMORY_LIMIT-4g}
-    cpu_text=${cfg_CPU_LIMIT-2}
-    pids_text=${cfg_PIDS_LIMIT-512}
+    memory_text=${cfg_MEMORY_LIMIT-6g}
+    cpu_text=${cfg_CPU_LIMIT-4}
+    pids_text=${cfg_PIDS_LIMIT-1024}
     timeout_text=${cfg_RUN_TIMEOUT:-0}
     memory_bytes=0
     if [[ "$memory_text" =~ ^([1-9][0-9]{0,15})([kmgKMG])$ ]]; then
@@ -610,6 +610,37 @@ core_selinux_state() {
     esac
 }
 
+container_budget_args() {
+    local -n options=$1
+    local description=$2 memory=$3 cpu=$4 pids=$5
+    options=()
+    if controller_delegated memory; then
+        options+=("--memory=$memory")
+    else
+        printf '%s: %s memory budget not enforced: %s\n' "$AGENT_NAME" "$description" "$(cgroup_reason memory)" >&2
+    fi
+    if controller_delegated cpu; then
+        options+=("--cpus=$cpu")
+    else
+        printf '%s: %s CPU budget not enforced: %s\n' "$AGENT_NAME" "$description" "$(cgroup_reason cpu)" >&2
+    fi
+    # Override the Podman default without a delegated pids controller. The
+    # rlimit fallback is set by the container's first process.
+    case "$process_budget" in
+        cgroup) options+=("--pids-limit=$pids") ;;
+        rlimit)
+            options+=(--pids-limit=-1)
+            printf '%s: %s process budget enforced through the process rlimit (%s tasks of the session user, threads included): %s\n' \
+                "$AGENT_NAME" "$description" "$pids" "$(cgroup_reason pids)" >&2
+            ;;
+        *)
+            options+=(--pids-limit=-1)
+            printf '%s: %s process budget not enforced: %s; %s\n' \
+                "$AGENT_NAME" "$description" "$(cgroup_reason pids)" "$process_reason" >&2
+            ;;
+    esac
+}
+
 core_engine_session() {
     # A budget is enforced only when the verified engine reports its cgroup v2
     # controller as delegated. Unenforced budgets are not requested, are announced,
@@ -640,45 +671,13 @@ core_engine_session() {
             printf 'the rootless engine uses the %s cgroup manager, which applies no cgroup limits' "$cgroup_manager"
         fi
     }
-    budget_args=()
-    expected_memory=0
-    expected_cpu=0
-    pids_enforced=0
-    if controller_delegated memory; then
-        budget_args+=("--memory=$memory_bytes")
-        expected_memory=$memory_bytes
-    else
-        printf '%s: agent memory budget not enforced: %s\n' "$AGENT_NAME" "$(cgroup_reason memory)" >&2
-    fi
-    if controller_delegated cpu; then
-        budget_args+=("--cpus=$cpu_text")
-        expected_cpu=$cpu_nano
-    else
-        printf '%s: agent CPU budget not enforced: %s\n' "$AGENT_NAME" "$(cgroup_reason cpu)" >&2
-    fi
     # The counting semantics of the process rlimit belong to the engine host's kernel.
     capture_response engine_kernel engine info --format '{{.Host.Kernel}}' \
         || die 'cannot query the engine kernel version'
     single_record engine_kernel 'invalid engine kernel version response'
     # shellcheck disable=SC2154 # set by capture_response
     process_budget_rule "$delegated_controllers" "$engine_kernel"
-    case "$process_budget" in
-        cgroup)
-            budget_args+=("--pids-limit=$pids_limit")
-            pids_enforced=1
-            ;;
-        rlimit)
-            # Override any containers.conf default that would request the missing
-            # controller. The limit itself is set inside the container
-            # (core_process_step), never with --ulimit.
-            budget_args+=(--pids-limit=-1)
-            printf '%s: agent process budget enforced through the process rlimit (%s tasks of the session user, threads included): %s\n' "$AGENT_NAME" "$pids_limit" "$(cgroup_reason pids)" >&2
-            ;;
-        *)
-            budget_args+=(--pids-limit=-1)
-            printf '%s: agent process budget not enforced: %s; %s\n' "$AGENT_NAME" "$(cgroup_reason pids)" "$process_reason" >&2
-            ;;
-    esac
+    container_budget_args budget_args agent "$memory_bytes" "$cpu_text" "$pids_limit"
     core_selinux_state
     # Launches label and check wrapper-owned directories; the qualification probe
     # mounts the gate's own fresh scratch state, with private labels offline.
@@ -1640,15 +1639,17 @@ shutdown() {
     fi
     exit "$primary_status"
 }
-# Whether a created container carries exactly the session budgets: every enforced
-# one and no unenforced one (the agent's, and the engine's, design D7). The
+# Whether a created container carries exactly its own enforced budgets. The
 # rlimits are listed by name in brackets, so the field is never empty. On the
 # process rlimit fallback, the remaining arguments are the start of the created
 # command, which must set the limit inside the container.
 budgets_applied() {
-    local id=$1 description=$2 configured_budgets configured_memory configured_cpu configured_pids
+    local id=$1 description=$2 expected_memory=$3 expected_cpu=$4 expected_pids=$5
+    local configured_budgets configured_memory configured_cpu configured_pids
     local configured_rlimits extra entry value
-    shift 2
+    shift 5
+    controller_delegated memory || expected_memory=0
+    controller_delegated cpu || expected_cpu=0
     capture_response configured_budgets engine inspect --type container \
         --format '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}} [{{range .HostConfig.Ulimits}}{{.Name}}={{.Soft}}:{{.Hard}},{{end}}]' "$id" \
         || die "cannot inspect $description resource budgets; agent not started"
@@ -1656,8 +1657,8 @@ budgets_applied() {
     read -r configured_memory configured_cpu configured_pids configured_rlimits extra <<< "${configured_budgets%$'\n'}"
     [[ -z "${extra:-}" && "$configured_memory" == "$expected_memory" && "$configured_cpu" == "$expected_cpu" \
         && "${configured_rlimits:-}" =~ ^\[([A-Z_]+=[0-9]+:[0-9]+,)*\]$ ]] || return 1
-    if ((pids_enforced)); then
-        [[ "$configured_pids" == "$pids_limit" ]]
+    if [[ "$process_budget" == cgroup ]]; then
+        [[ "$configured_pids" == "$expected_pids" ]]
         return
     fi
     [[ "$configured_pids" =~ ^(0|-1)$ ]] || return 1
@@ -1673,7 +1674,7 @@ budgets_applied() {
         entry=${entry#*=}
         for value in "${entry%:*}" "${entry#*:}"; do
             # More than 18 digits is above any budget (and outside Bash arithmetic).
-            ((${#value} > 18 || 10#$value > pids_limit)) || return 1
+            ((${#value} > 18 || 10#$value > expected_pids)) || return 1
         done
     done
     created_command_starts "$id" "$@"
@@ -1723,12 +1724,34 @@ engine_reconcile() {
     done <<<"$listing"
 }
 
+format_cpu_budget() {
+    local nano=$1 sign='' nanos_per_cpu=1000000000
+    if ((nano < 0)); then
+        sign=-
+        nano=$((-nano))
+    fi
+    local whole=$((nano / nanos_per_cpu)) millis=$((nano % nanos_per_cpu / 1000000))
+    if ((millis == 0)); then
+        printf '%s%d' "$sign" "$whole"
+    else
+        printf '%s%d.%03d' "$sign" "$whole" "$millis"
+    fi
+}
+
+warn_engine_budget() {
+    printf '%s: WARNING: container engine %s budget adjusted (sandbox %s, calculated %s, selected %s)\n' \
+        "$AGENT_NAME" "$1" "$2" "$3" "$4" >&2
+}
+
 # The session's private container engine (session-container-engine). It is
 # created first with the session's network options, and the session joins its
 # network namespace (design D1). Shutdown removes it with its storage.
 core_engine_start() {
     local seccomp="$script_dir/launcher/engine/seccomp.json" default_profile index ready='' attempt owner
     local engine_limit engine_soft engine_hard engine_cgroup network_args=() engine_args=() engine_command=()
+    local derived_cpu=$((cpu_nano - 2000000000)) derived_memory=$((memory_bytes - (2 << 30)))
+    local derived_pids=$((pids_limit * 9 / 10)) engine_budget_args=()
+    local engine_cpu=$derived_cpu engine_memory=$derived_memory engine_pids=$derived_pids
     engine_reconcile
     if [[ ! -f "$seccomp" ]]; then
         # A checkout has no prepared profile: derive one from the engine host's default.
@@ -1753,17 +1776,33 @@ core_engine_start() {
         --label "sandbox-engine.owner=$owner" >"$session_dir/engine.args" || die 'invalid container engine options'
     mapfile -d '' -t engine_args <"$session_dir/engine.args"
     ((${#engine_args[@]})) || die 'invalid container engine options'
+    if ((engine_cpu < 1000000000)); then
+        engine_cpu=$((cpu_nano < 1000000000 ? cpu_nano : 1000000000))
+        warn_engine_budget CPU "$cpu_text" "$(format_cpu_budget "$derived_cpu")" "$(format_cpu_budget "$engine_cpu")"
+    fi
+    if ((engine_memory < (512 << 20))); then
+        engine_memory=$((memory_bytes < (512 << 20) ? memory_bytes : (512 << 20)))
+        warn_engine_budget memory "$memory_bytes bytes" "$derived_memory bytes" "$engine_memory bytes"
+    fi
+    if ((engine_pids < 128)); then
+        engine_pids=128
+        warn_engine_budget PID "$pids_limit" "$derived_pids" "$engine_pids"
+    fi
+    local engine_cpu_text
+    engine_cpu_text=$(format_cpu_budget "$engine_cpu")
+    container_budget_args engine_budget_args 'container engine' "$engine_memory" "$engine_cpu_text" "$engine_pids"
     # The engine's first process is its startup program (no --init): it sets the
     # process limit given after the port, delegates the engine's cgroup subtree
     # when eligible, and hands over to the services as the engine user.
     engine_command=(/usr/local/bin/sandbox-engine-start 2375)
-    [[ "$process_budget" != rlimit ]] || engine_command+=("$pids_limit")
-    engine_id=$(podman run --detach "${engine_args[@]}" "${network_args[@]}" "${budget_args[@]}" \
+    [[ "$process_budget" != rlimit ]] || engine_command+=("$engine_pids")
+    engine_id=$(podman run --detach "${engine_args[@]}" "${network_args[@]}" "${engine_budget_args[@]}" \
         "$engine_image_name" "${engine_command[@]:1}" </dev/null) || die "cannot start the container engine $engine_name"
     [[ "$engine_id" =~ ^[a-f0-9]{64}$ ]] || die 'invalid container engine ID returned by Podman'
-    budgets_applied "$engine_id" 'container engine' "${engine_command[@]}" \
+    budgets_applied "$engine_id" 'container engine' "$engine_memory" "$engine_cpu" "$engine_pids" "${engine_command[@]}" \
         || die "container engine resource budgets were not applied as expected; engine reports controllers $cgroup_controllers with the $cgroup_manager cgroup manager; agent not started"
-    printf '%s: container engine %s: the session budgets apply to it as well\n' "$AGENT_NAME" "$engine_name" >&2
+    printf '%s: container engine %s: selected budgets are %s CPUs, %s bytes of memory and %s tasks\n' \
+        "$AGENT_NAME" "$engine_name" "$engine_cpu_text" "$engine_memory" "$engine_pids" >&2
     for ((attempt = 0; attempt < 30; attempt++)); do
         # Commands in the engine run as its user, never as its startup root.
         ready=$(engine exec --user podman "$engine_id" podman --remote --url tcp://127.0.0.1:2375 info \
@@ -1797,8 +1836,8 @@ core_engine_start() {
             || die "cannot read the process rlimit of the container engine $engine_name; agent not started"
         # shellcheck disable=SC2154 # set by capture_response
         read -r _ _ engine_soft engine_hard _ <<<"${engine_limit%$'\n'}"
-        [[ "${engine_soft:-}" == "$pids_limit" && "${engine_hard:-}" == "$pids_limit" ]] \
-            || die "the container engine $engine_name does not run with the process rlimit fallback (soft and hard $pids_limit); agent not started"
+        [[ "${engine_soft:-}" == "$engine_pids" && "${engine_hard:-}" == "$engine_pids" ]] \
+            || die "the container engine $engine_name does not run with the process rlimit fallback (soft and hard $engine_pids); agent not started"
     fi
     : >"$session_dir/hosts"
     container_args+=(--network "container:$engine_id" --volume "$session_dir/hosts:/etc/hosts:ro")
@@ -1984,10 +2023,13 @@ core_create_start() {
     # carry every enforced budget and no unenforced one, and on the process
     # rlimit fallback the step that sets it. Setup smoke and qualification
     # measure the effective limits.
-    if ! budgets_applied "$container_id" agent "${process_command[@]}"; then
+    if ! budgets_applied "$container_id" agent "$memory_bytes" "$cpu_nano" "$pids_limit" "${process_command[@]}"; then
+        local expected_memory=0 expected_cpu=0
+        controller_delegated memory && expected_memory=$memory_bytes
+        controller_delegated cpu && expected_cpu=$cpu_nano
         [[ "$process_budget" != rlimit ]] \
             || die "agent resource budgets were not applied as expected (memory=$expected_memory nano_cpus=$expected_cpu process rlimit fallback: the container must start with the step that sets the process rlimit to $pids_limit, and no engine process rlimit at or below it); engine reports controllers $cgroup_controllers with the $cgroup_manager cgroup manager; check the process rlimit fallback and rootless cgroup v2 controller delegation; agent not started"
-        die "agent resource budgets were not applied as expected (memory=$expected_memory nano_cpus=$expected_cpu pids=$( ((pids_enforced)) && printf '%s' "$pids_limit" || printf 'unenforced')); engine reports controllers $cgroup_controllers with the $cgroup_manager cgroup manager; check rootless cgroup v2 controller delegation; agent not started"
+        die "agent resource budgets were not applied as expected (memory=$expected_memory nano_cpus=$expected_cpu pids=$( [[ "$process_budget" == cgroup ]] && printf '%s' "$pids_limit" || printf 'unenforced')); engine reports controllers $cgroup_controllers with the $cgroup_manager cgroup manager; check rootless cgroup v2 controller delegation; agent not started"
     fi
 
     # Explicit stdin redirection prevents Bash from replacing stdin with /dev/null

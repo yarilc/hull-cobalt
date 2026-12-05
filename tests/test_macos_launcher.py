@@ -850,7 +850,7 @@ class MacOSMachineTests(unittest.TestCase):
             self.assertFalse(sibling_lock.exists())
             self.assertIn(['machine', 'stop', 'sandboxes'], calls)
 
-    def test_prepare_machine_init_set_busy_and_confirmed_recreate(self):
+    def test_setup_machine_sizing_ca_updates_and_confirmed_disk_recreation(self):
         known = self.home / 'known_hosts'
         known.write_text('podman-machine-sandboxes ssh-ed25519 AAAAstale\n')
         known.chmod(0o600)
@@ -877,10 +877,7 @@ class MacOSMachineTests(unittest.TestCase):
                 vm['disk'] = int(args[args.index('--disk-size') + 1])
                 return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
             if args[:2] == ['machine', 'set']:
-                if '--cpus' in args:
-                    vm['cpus'] = int(args[args.index('--cpus') + 1])
-                if '--memory' in args:
-                    vm['memory'] = int(args[args.index('--memory') + 1])
+                self.assertIn(args[2], ('--import-native-ca=true', '--import-native-ca=false'))
                 return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
             if args == ['machine', 'stop', 'sandboxes']:
                 vm['running'] = False
@@ -893,47 +890,87 @@ class MacOSMachineTests(unittest.TestCase):
 
         with patch.object(machine_mod, 'run_podman', side_effect=fake_podman), \
                 patch.object(machine_mod, 'host_memory_mib', return_value=16384):
-            # 1. First basic setup initializes machine with --import-native-ca and clears stale known_hosts.
+            # Basic setup offers the machine defaults and uses the selected sizing.
+            choices = Mock(side_effect=['6', '10240'])
             cfg = machine_mod.prepare_machine_for_setup(
                 'sandboxes', self.home, {}, advanced=False, known_hosts_path=known,
-                ask_fn=lambda *_: '', yes_fn=lambda *_: True, print_fn=lambda *_: None,
+                ask_fn=choices, yes_fn=lambda *_: True, print_fn=lambda *_: None,
             )
+            self.assertEqual([call.args for call in choices.call_args_list],
+                             [('Podman Machine CPUs', '4'), ('Podman Machine memory in MiB', '8192')])
             self.assertTrue(cfg['import_native_ca'])
-            self.assertEqual((cfg['cpus'], cfg['memory_mib'], cfg['disk_size_gib']), (4, 8192, 100))
+            self.assertEqual((cfg['cpus'], cfg['memory_mib'], cfg['disk_size_gib']), (6, 10240, 100))
             init_call = next(c for c in podman_calls if c[:2] == ['machine', 'init'])
+            self.assertEqual(init_call[2:6], ['--cpus', '6', '--memory', '10240'])
             self.assertIn('--import-native-ca', init_call)
             self.assertIn('/Users:/Users', init_call)
             self.assertIn('/Volumes:/Volumes', init_call)
             self.assertEqual(known.read_text(), '')
             self.assertEqual(machine_mod.load_config(self.home), cfg)
 
-            # 2. Active sibling session blocks advanced in-place resource mutation.
+            # The live machine can differ from stored settings. Both modes show the
+            # inspected defaults and can proceed with those values.
+            vm.update(cpus=8, memory=12288, running=True)
+            for advanced in (False, True):
+                with self.subTest(advanced=advanced):
+                    machine_mod.save_config(self.home, cfg)
+                    podman_calls.clear()
+                    choices = Mock(side_effect=lambda label, default: default)
+                    current = machine_mod.prepare_machine_for_setup(
+                        'sandboxes', self.home, {}, advanced=advanced, known_hosts_path=known,
+                        ask_fn=choices, yes_fn=lambda label, default: default, print_fn=lambda *_: None,
+                    )
+                    self.assertEqual([call.args for call in choices.call_args_list[:2]],
+                                     [('Podman Machine CPUs', '8'), ('Podman Machine memory in MiB', '12288')])
+                    self.assertEqual((current['cpus'], current['memory_mib']), (8, 12288))
+                    self.assertTrue(all(call[1] in ('list', 'inspect') for call in podman_calls))
+
+            # A CPU or RAM change exits under either setup path, even if an advanced
+            # disk change would otherwise recreate the machine.
+            saved = machine_mod.config_path(self.home).read_bytes()
+            for advanced, answers in ((False, ['8', '8192']), (True, ['6', '12288', '150', 'none'])):
+                with self.subTest(resize_advanced=advanced):
+                    podman_calls.clear()
+                    with self.assertRaises(machine_mod.SetupError) as error:
+                        machine_mod.prepare_machine_for_setup(
+                            'sandboxes', self.home, {}, advanced=advanced, known_hosts_path=known,
+                            ask_fn=Mock(side_effect=answers), yes_fn=lambda *_: False, print_fn=lambda *_: None,
+                        )
+                    message = str(error.exception)
+                    self.assertIn('8 CPUs and 12288 MiB RAM', message)
+                    self.assertIn('podman machine stop sandboxes', message)
+                    self.assertIn('podman machine rm sandboxes', message)
+                    self.assertIn('rerun --container-advanced-setup' if advanced else 'rerun --container-setup',
+                                  message)
+                    self.assertIn('deletes its guest-resident', message)
+                    self.assertTrue(all(call[1] in ('list', 'inspect') for call in podman_calls))
+                    self.assertTrue(vm['running'])
+                    self.assertEqual(machine_mod.config_path(self.home).read_bytes(), saved)
+
+            # An active sibling session still blocks the in-place CA change.
             sessions_dir = machine_mod.lock_root(self.home, 'sandboxes') / 'sessions'
             child = self._spawn_lock_holder(sessions_dir / 'other.lock')
-            vm['running'] = True
-            answers = iter(['6', '8192', '100', 'none'])
             with self.assertRaisesRegex(machine_mod.SetupError, 'Another sandbox wrapper session'):
                 machine_mod.prepare_machine_for_setup(
                     'sandboxes', self.home, {}, advanced=True, known_hosts_path=known,
-                    ask_fn=lambda *_: next(answers), yes_fn=lambda *_: True, print_fn=lambda *_: None,
+                    ask_fn=lambda label, default: default, yes_fn=lambda *_: False, print_fn=lambda *_: None,
                 )
             child.kill()
             child.wait()
 
-            # 3. Once idle, advanced setup updates CPUs in place via set without rm.
+            # Once idle, the independent CA change applies in place.
             podman_calls.clear()
-            answers = iter(['6', '8192', '100', 'none'])
             cfg2 = machine_mod.prepare_machine_for_setup(
                 'sandboxes', self.home, {}, advanced=True, known_hosts_path=known,
-                ask_fn=lambda *_: next(answers), yes_fn=lambda *_: True, print_fn=lambda *_: None,
+                ask_fn=lambda label, default: default, yes_fn=lambda *_: False, print_fn=lambda *_: None,
             )
-            self.assertEqual(cfg2['cpus'], 6)
-            self.assertIn(['machine', 'set', '--cpus', '6', 'sandboxes'], podman_calls)
+            self.assertFalse(cfg2['import_native_ca'])
+            self.assertIn(['machine', 'set', '--import-native-ca=false', 'sandboxes'], podman_calls)
             self.assertFalse(any(c[:2] == ['machine', 'rm'] for c in podman_calls))
 
-            # 4. Disk size change asks confirmation: declining keeps machine untouched; confirming recreates.
+            # A disk-only change uses the existing confirmed recreation flow.
             podman_calls.clear()
-            answers = iter(['6', '8192', '150', 'none'])
+            answers = iter(['8', '12288', '150', 'none'])
             yes_answers = iter([True, False])
             with self.assertRaisesRegex(machine_mod.SetupError, 'recreation declined'):
                 machine_mod.prepare_machine_for_setup(
@@ -944,7 +981,7 @@ class MacOSMachineTests(unittest.TestCase):
 
             known.write_text('podman-machine-sandboxes ssh-ed25519 AAAAold\n')
             podman_calls.clear()
-            answers = iter(['6', '8192', '150', 'none'])
+            answers = iter(['8', '12288', '150', 'none'])
             yes_answers = iter([True, True])
             cfg3 = machine_mod.prepare_machine_for_setup(
                 'sandboxes', self.home, {}, advanced=True, known_hosts_path=known,
