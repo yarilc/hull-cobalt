@@ -23,8 +23,8 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from guard_terminal_probe import terminal_skip_reason  # noqa: E402
 sys.path.insert(0, str(ROOT / 'setup'))
 import engine  # noqa: E402
-IMAGE = os.environ.get('ANTIGRAVITY_CONTAINER_IMAGE', 'localhost/antigravity-cli:latest')
-ENGINE_IMAGE = os.environ.get('ANTIGRAVITY_CONTAINER_ENGINE_IMAGE', 'localhost/antigravity-cli-engine:latest')
+IMAGE = os.environ.get('HULL_COBALT_IMAGE', 'localhost/hull-cobalt:latest')
+ENGINE_IMAGE = os.environ.get('HULL_COBALT_ENGINE_IMAGE', 'localhost/hull-cobalt-engine:latest')
 GUARD_FILES = tuple('network/bin/' + name for name in (records.GUARD, records.GUARD + '.sha256'))
 
 
@@ -42,7 +42,7 @@ def install_checkout(root):
 class NetworkRuntimeInstallation(unittest.TestCase):
     def test_checkout_installation_holds_every_qualified_file(self):
         profile = agent_profile.load(ROOT / 'agent/profile.json')
-        with tempfile.TemporaryDirectory(dir=os.environ.get('SANDBOX_TEST_TMPDIR')) as directory:
+        with tempfile.TemporaryDirectory(dir=os.environ.get('HULL_TEST_TMPDIR')) as directory:
             install = Path(directory)
             install_checkout(install)
             for name in records.code_files(profile):
@@ -51,7 +51,7 @@ class NetworkRuntimeInstallation(unittest.TestCase):
                         self.assertEqual((install / name).read_bytes(), (ROOT / name).read_bytes())
 
 
-@unittest.skipUnless(os.environ.get('SANDBOX_RUNTIME_TESTS') == '1', 'requires real rootless engine')
+@unittest.skipUnless(os.environ.get('HULL_RUNTIME_TESTS') == '1', 'requires real rootless engine')
 class NetworkRuntime(unittest.TestCase):
     _shared_fixtures = False
     _provider_cache = None
@@ -60,10 +60,10 @@ class NetworkRuntime(unittest.TestCase):
     def setUpClass(cls):
         cls._shared_fixtures = True
         cls._provider_cache = None
-        cls.guard_output = tempfile.TemporaryDirectory(prefix='network-guard-', dir=os.environ.get('SANDBOX_TEST_STATE_ROOT'))
+        cls.guard_output = tempfile.TemporaryDirectory(prefix='network-guard-', dir=os.environ.get('HULL_TEST_STATE_ROOT'))
         cls.addClassCleanup(cls.guard_output.cleanup)
         result = subprocess.run(['bash', str(ROOT / 'network/build-guard.sh'), cls.guard_output.name],
-            env=os.environ | {'ANTIGRAVITY_CONTAINER_MAINTENANCE': '1'}, capture_output=True, text=True, timeout=60)
+            env=os.environ | {'HULL_COBALT_MAINTENANCE': '1'}, capture_output=True, text=True, timeout=60)
         if result.returncode:
             raise RuntimeError(result.stdout + result.stderr)
 
@@ -89,19 +89,19 @@ class NetworkRuntime(unittest.TestCase):
         return result.stdout.strip()
 
     def setUp(self):
-        self.base = Path(tempfile.mkdtemp(prefix='network-runtime-', dir=os.environ.get('SANDBOX_TEST_STATE_ROOT')))
+        self.base = Path(tempfile.mkdtemp(prefix='network-runtime-', dir=os.environ.get('HULL_TEST_STATE_ROOT')))
         self.addCleanup(shutil.rmtree, self.base)
         self.install = Path(self.guard_output.name) / 'installed' if self._shared_fixtures else self.base / 'installed'
         self.install.mkdir(mode=0o700, exist_ok=True)
         install_checkout(self.install)
-        self.wrapper = self.install / 'antigravity-container.sh'
+        self.wrapper = self.install / 'hull-cobalt.sh'
         self.wrapper.chmod(0o700)
         binary_dir = self.install / 'network/bin'
         binary_dir.mkdir(mode=0o700, exist_ok=True)
-        for name in ('sandbox-egress-guard', 'sandbox-egress-guard.sha256'):
+        for name in ('hull-egress-guard', 'hull-egress-guard.sha256'):
             (binary_dir / name).unlink(missing_ok=True)
             shutil.copyfile(Path(self.guard_output.name) / name, binary_dir / name)
-        (binary_dir / 'sandbox-egress-guard').chmod(0o500)
+        (binary_dir / 'hull-egress-guard').chmod(0o500)
         engine_profile = self.engine_profile()
         if engine_profile:
             shutil.copyfile(engine_profile, self.install / engine.SECCOMP)
@@ -113,19 +113,19 @@ class NetworkRuntime(unittest.TestCase):
         self.env = {'PATH': os.environ['PATH'], 'HOME': str(self.base / 'home'),
                     'CONTAINER_HOST': os.environ['CONTAINER_HOST'],
                     # Ordinary launches require explicit mode since N20.
-                    'ANTIGRAVITY_CONTAINER_NETWORK': 'offline',
-                    'ANTIGRAVITY_CONTAINER_STATE_DIR': str(self.base / 'state'),
-                    'ANTIGRAVITY_CONTAINER_IMAGE': IMAGE,
-                    'ANTIGRAVITY_CONTAINER_NETWORK_RUNTIME_DIR': str(self.runtime)}
+                    'HULL_COBALT_NETWORK': 'offline',
+                    'HULL_COBALT_STATE_DIR': str(self.base / 'state'),
+                    'HULL_COBALT_IMAGE': IMAGE,
+                    'HULL_COBALT_NETWORK_RUNTIME_DIR': str(self.runtime)}
         self._qualified = set()
 
     def ensure_qualification(self, environment):
         values = self.env | environment
         # Prepare real reports on the same protected installation. Never copy or
         # fabricate receipts; both state modes are covered by each actual gate.
-        inputs = {key:value for key,value in values.items() if key.startswith('ANTIGRAVITY_CONTAINER_')
-                  and key not in ('ANTIGRAVITY_CONTAINER_STATE_DIR','ANTIGRAVITY_CONTAINER_NETWORK_RUNTIME_DIR')}
-        for key in ('ANTIGRAVITY_CONTAINER_NETWORK_POLICY','ANTIGRAVITY_CONTAINER_CA_BUNDLE'):
+        inputs = {key:value for key,value in values.items() if key.startswith('HULL_COBALT_')
+                  and key not in ('HULL_COBALT_STATE_DIR','HULL_COBALT_NETWORK_RUNTIME_DIR')}
+        for key in ('HULL_COBALT_NETWORK_POLICY','HULL_COBALT_CA_BUNDLE'):
             path = values.get(key)
             if path and Path(path).is_file():
                 inputs[key + '_sha256'] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -137,7 +137,7 @@ class NetworkRuntime(unittest.TestCase):
         check = subprocess.run(['python3','-I',str(self.install/'network/qualify.py'),'check'],
             cwd=self.project,env=clean,capture_output=True,text=True,timeout=360)
         if check.returncode:
-            result = subprocess.run([str(self.wrapper),'--container-qualify'],cwd=self.project,
+            result = subprocess.run([str(self.wrapper),'--hull-qualify'],cwd=self.project,
                 env=clean,capture_output=True,text=True,timeout=360)
             self.assert_success(result)
         self._qualified.add(token)
@@ -145,7 +145,7 @@ class NetworkRuntime(unittest.TestCase):
     def shell(self, script, qualify=True, **environment):
         if qualify:
             self.ensure_qualification(environment)
-        return subprocess.run([str(self.wrapper), '--container-shell'], cwd=self.project,
+        return subprocess.run([str(self.wrapper), '--hull-shell'], cwd=self.project,
                               env=self.env | environment, input='set -Eeuo pipefail\n' + script,
                               text=True, capture_output=True, timeout=45)
 
@@ -157,7 +157,7 @@ class NetworkRuntime(unittest.TestCase):
         # Attribute resources to this disposable runtime, never to the role alone.
         owned = []
         for ident in self.podman('ps', '--all', '--no-trunc', '--filter',
-                                 'label=io.antigravity-container.egress', '--format', '{{.ID}}').splitlines():
+                                 'label=io.hull-cobalt.egress', '--format', '{{.ID}}').splitlines():
             result = subprocess.run(['podman', 'inspect', '--format', '{{json .Mounts}}', ident],
                                     capture_output=True, text=True, timeout=10)
             if result.returncode and ('no such' in result.stderr or 'not known' in result.stderr):
@@ -175,21 +175,21 @@ class NetworkRuntime(unittest.TestCase):
         for mode in ('offline', 'provider'):
             # Provider mode checks its own settings first, so the grid supplies them.
             settings = provider if mode == 'provider' else {}
-            for state in ('', self.env['ANTIGRAVITY_CONTAINER_STATE_DIR']):
+            for state in ('', self.env['HULL_COBALT_STATE_DIR']):
                 for shell in (False, True):
                     for yolo in ('0', '1'):
-                        result = subprocess.run([str(self.wrapper), *(['--container-shell'] if shell else ['--version'])],
-                            cwd=self.project, env=self.env | settings | {'ANTIGRAVITY_CONTAINER_NETWORK':mode,
-                                'ANTIGRAVITY_CONTAINER_STATE_DIR':state, 'ANTIGRAVITY_YOLO':yolo,
-                                'ANTIGRAVITY_CONTAINER_PODMAN':'1'}, input='', capture_output=True, text=True, timeout=10)
+                        result = subprocess.run([str(self.wrapper), *(['--hull-shell'] if shell else ['--version'])],
+                            cwd=self.project, env=self.env | settings | {'HULL_COBALT_NETWORK':mode,
+                                'HULL_COBALT_STATE_DIR':state, 'HULL_COBALT_YOLO':yolo,
+                                'HULL_COBALT_PODMAN':'1'}, input='', capture_output=True, text=True, timeout=10)
                         self.assertEqual(result.returncode, 1)
-                        self.assertIn('ANTIGRAVITY_CONTAINER_PODMAN=1: host Podman delegation was removed', result.stderr)
+                        self.assertIn('HULL_COBALT_PODMAN=1: host Podman delegation was removed', result.stderr)
         for mode in ('offline', 'provider'):
-            for state in ('', self.env['ANTIGRAVITY_CONTAINER_STATE_DIR']):
-                environment = provider | {'ANTIGRAVITY_CONTAINER_NETWORK':mode}
+            for state in ('', self.env['HULL_COBALT_STATE_DIR']):
+                environment = provider | {'HULL_COBALT_NETWORK':mode}
                 result = self.shell('test ! -S /run/podman/podman.sock; test -z "${CONTAINER_HOST+x}${DOCKER_HOST+x}"\n',
-                    **environment, ANTIGRAVITY_CONTAINER_STATE_DIR=state,
-                    ANTIGRAVITY_CONTAINER_PODMAN='true', ANTIGRAVITY_CONTAINER_PODMAN_SOCKET='/absent/disabled.sock')
+                    **environment, HULL_COBALT_STATE_DIR=state,
+                    HULL_COBALT_PODMAN='true', HULL_COBALT_PODMAN_SOCKET='/absent/disabled.sock')
                 self.assert_success(result)
 
     def provider_fixture(self):
@@ -199,14 +199,14 @@ class NetworkRuntime(unittest.TestCase):
             policy_file.write_text(json.dumps(value)); policy_file.chmod(0o600)
             self.policy_file = policy_file
             shutil.copyfile(context/'cert.pem',self.project/'cert.pem')
-            return context, dict(ANTIGRAVITY_CONTAINER_NETWORK='provider',
-                ANTIGRAVITY_CONTAINER_NETWORK_POLICY=str(policy_file),ANTIGRAVITY_CONTAINER_NETWORK_PROFILE='controlled-test',
-                ANTIGRAVITY_CONTAINER_EGRESS_IMAGE=fixture_id)
+            return context, dict(HULL_COBALT_NETWORK='provider',
+                HULL_COBALT_NETWORK_POLICY=str(policy_file),HULL_COBALT_NETWORK_PROFILE='controlled-test',
+                HULL_COBALT_EGRESS_IMAGE=fixture_id)
         context = (Path(self.guard_output.name) if self._shared_fixtures else self.base) / 'fixture'
         context.mkdir(mode=0o700)
         # Build production proxy from the checked-out source and pin the result
         # by immutable image ID for this disposable operator policy invocation.
-        proxy_tag = 'localhost/antigravity-egress-test-' + uuid.uuid4().hex
+        proxy_tag = 'localhost/hull-cobalt-egress-test-' + uuid.uuid4().hex
         cleanup = type(self).addClassCleanup if self._shared_fixtures else self.addCleanup
         cleanup(self.podman, 'rmi', '--force', proxy_tag)
         self.podman('build', '--pull=never', '--tag', proxy_tag, '--file',
@@ -246,10 +246,10 @@ class NetworkRuntime(unittest.TestCase):
         policy_file = self.install / 'test-policy.json'
         policy_file.write_text(json.dumps(value))
         shutil.copyfile(context / 'cert.pem', self.project / 'cert.pem')
-        environment = {'ANTIGRAVITY_CONTAINER_NETWORK': 'provider',
-                       'ANTIGRAVITY_CONTAINER_NETWORK_POLICY': str(policy_file),
-                       'ANTIGRAVITY_CONTAINER_NETWORK_PROFILE': 'controlled-test',
-                       'ANTIGRAVITY_CONTAINER_EGRESS_IMAGE': fixture_id}
+        environment = {'HULL_COBALT_NETWORK': 'provider',
+                       'HULL_COBALT_NETWORK_POLICY': str(policy_file),
+                       'HULL_COBALT_NETWORK_PROFILE': 'controlled-test',
+                       'HULL_COBALT_EGRESS_IMAGE': fixture_id}
         import sys
         sys.path.insert(0, str(ROOT / 'network'))
         from policy import revision
@@ -270,7 +270,7 @@ class NetworkRuntime(unittest.TestCase):
                                ('controlled-gemini-api', 'generativelanguage.googleapis.com')):
             # The shared fixture takes one comma-separated argument and checks every host.
             result = self.shell('python3 binding.py ' + hosts + '\n', **(environment | {
-                'ANTIGRAVITY_CONTAINER_NETWORK_PROFILE': profile}))
+                'HULL_COBALT_NETWORK_PROFILE': profile}))
             self.assert_success(result)
             self.assertIn('tls-destination-binding-ok profiles=' + hosts + ' ', result.stdout)
         # Update, Gemini API and sandbox Cloud Code hosts are policy denials
@@ -296,7 +296,7 @@ PY
                     'cloudcode-pa.googleapis.com', 'oauth2.googleapis.com', 'www.googleapis.com',
                     'aicode.googleapis.com', 'www.gstatic.com'))):
             result = self.shell(denial_script % ', '.join(repr(host) for host in hosts),
-                                **(environment | {'ANTIGRAVITY_CONTAINER_NETWORK_PROFILE': profile}))
+                                **(environment | {'HULL_COBALT_NETWORK_PROFILE': profile}))
             self.assert_success(result)
             self.assertIn('optional-hosts-denied', result.stdout)
             self.assertIn('policy-denied', result.stderr)
@@ -306,7 +306,7 @@ PY
         context, environment = self.provider_fixture()
         # An unrelated container with the same role label must survive cleanup.
         foreign = self.podman('create', '--network=none', '--label',
-            'io.antigravity-container.egress=unrelated-fixture', '--volume',
+            'io.hull-cobalt.egress=unrelated-fixture', '--volume',
             f'{self.base}:/unrelated:ro', '--entrypoint', '/bin/true', IMAGE)
         self.addCleanup(self.podman, 'rm', '--force', '--ignore', foreign)
         result = self.shell("""test "$HTTP_PROXY" = http://127.0.0.1:18080
@@ -347,14 +347,14 @@ PY
         self.assertFalse(list(self.runtime.iterdir()), 'session transport/configuration leaked')
         self.assertIn('policy-denied', result.stderr)
         self.assertNotIn('fixture-secret-token', result.stderr)
-        ca_result = self.shell("""test "$SSL_CERT_FILE" = /antigravity-home/ca/bundle.pem
+        ca_result = self.shell("""test "$SSL_CERT_FILE" = /hull-home/ca/bundle.pem
 test "$REQUESTS_CA_BUNDLE" = "$SSL_CERT_FILE"
 test "$CURL_CA_BUNDLE" = "$SSL_CERT_FILE"
 test "$NODE_EXTRA_CA_CERTS" = "$SSL_CERT_FILE"
 test ! -w "$SSL_CERT_FILE"
 test "$(curl --fail --silent --show-error --max-time 10 https://localhost.localdomain:8443/)" = controlled-production-proxy-ok
-""", **environment, ANTIGRAVITY_CONTAINER_TRUST_HOST_CA='1',
-            ANTIGRAVITY_CONTAINER_CA_BUNDLE=str(context / 'cert.pem'))
+""", **environment, HULL_COBALT_TRUST_HOST_CA='1',
+            HULL_COBALT_CA_BUNDLE=str(context / 'cert.pem'))
         self.assert_success(ca_result)
         self.assertEqual((self.base / 'state/ca').stat().st_mode & 0o777, 0o700)
         self.assertEqual((self.base / 'state/ca').stat().st_uid, os.getuid())
@@ -382,8 +382,8 @@ sys.exit(37)
         tag = 'localhost/antigravity-invocation-test-' + uuid.uuid4().hex
         self.addCleanup(self.podman, 'rmi', '--force', tag)
         self.podman('build', '--pull=never', '--tag', tag, str(context))
-        for state in ('', self.env['ANTIGRAVITY_CONTAINER_STATE_DIR']):
-            environment = self.env | {'ANTIGRAVITY_CONTAINER_STATE_DIR': state, 'ANTIGRAVITY_CONTAINER_IMAGE': tag}
+        for state in ('', self.env['HULL_COBALT_STATE_DIR']):
+            environment = self.env | {'HULL_COBALT_STATE_DIR': state, 'HULL_COBALT_IMAGE': tag}
             self.ensure_qualification(environment)
             arguments = ['-p', 'space value', '', '--help']
             try:
@@ -432,8 +432,8 @@ sys.exit(37)
                 'HTTPS_PROXY': 'http://host-proxy.invalid:3128', 'AGY_CLI_DISABLE_AUTO_UPDATE': 'false',
                 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/user/1000/bus', 'SSL_CERT_FILE': '/etc/hosts'}
         protected = ('test "$AGY_CLI_DISABLE_AUTO_UPDATE" = true; test -z "${DBUS_SESSION_BUS_ADDRESS+x}"; '
-                     'test -z "${SSL_CERT_FILE+x}"; test "$ANTIGRAVITY_CONTAINER_CONFIG_DIR" = /antigravity-home/.gemini')
-        for state in ('', self.env['ANTIGRAVITY_CONTAINER_STATE_DIR']):
+                     'test -z "${SSL_CERT_FILE+x}"; test "$HULL_COBALT_CONFIG_DIR" = /hull-home/.gemini')
+        for state in ('', self.env['HULL_COBALT_STATE_DIR']):
             for profile, credential in (('controlled-test', None), ('google-account', None),
                                         ('gemini-api', 'GEMINI_API_KEY')):
                 with self.subTest(state=state, profile=profile):
@@ -441,9 +441,9 @@ sys.exit(37)
                               for name, value in keys.items() if name in ('GEMINI_API_KEY', 'GOOGLE_API_KEY')]
                     checks.append('test "$HTTPS_PROXY" = http://127.0.0.1:18080')
                     result = self.shell('\n'.join(checks) + '\n' + protected + '\n', **(environment | keys | {
-                        'ANTIGRAVITY_CONTAINER_STATE_DIR': state, 'ANTIGRAVITY_CONTAINER_NETWORK_PROFILE': profile}))
+                        'HULL_COBALT_STATE_DIR': state, 'HULL_COBALT_NETWORK_PROFILE': profile}))
                     self.assert_success(result)
-            values = self.env | environment | {'ANTIGRAVITY_CONTAINER_STATE_DIR': state}
+            values = self.env | environment | {'HULL_COBALT_STATE_DIR': state}
             result = subprocess.run([str(self.wrapper), '--version'], cwd=self.project, env=values, input='',
                                     text=True, capture_output=True, timeout=60)
             self.assert_success(result)
@@ -455,16 +455,16 @@ sys.exit(37)
         # The controlled gemini-api profile resolves generativelanguage.googleapis.com
         # to the local synthetic endpoint; the fixture CA authorizes only it. No
         # account state, real key or external model is involved.
-        for state in ('', self.env['ANTIGRAVITY_CONTAINER_STATE_DIR']):
+        for state in ('', self.env['HULL_COBALT_STATE_DIR']):
             with self.subTest(state=state):
                 sentinel = self.project / 'agy-tool-sentinel'
                 sentinel.unlink(missing_ok=True)
                 script = ("GEMINI_API_KEY=synthetic-not-a-real-key agy --dangerously-skip-permissions --settings '{\"modelProvider\":\"gemini\"}' "
                           "-p fixture-tool-operation --print-timeout 90s </dev/null\n"
                           "test \"$(cat agy-tool-sentinel)\" = actual-agy-tool-ok\n")
-                result = self.shell(script, **(environment | {'ANTIGRAVITY_CONTAINER_NETWORK_PROFILE': 'controlled-gemini-api'}),
-                    ANTIGRAVITY_CONTAINER_STATE_DIR=state,
-                    ANTIGRAVITY_CONTAINER_TRUST_HOST_CA='1', ANTIGRAVITY_CONTAINER_CA_BUNDLE=str(context / 'cert.pem'))
+                result = self.shell(script, **(environment | {'HULL_COBALT_NETWORK_PROFILE': 'controlled-gemini-api'}),
+                    HULL_COBALT_STATE_DIR=state,
+                    HULL_COBALT_TRUST_HOST_CA='1', HULL_COBALT_CA_BUNDLE=str(context / 'cert.pem'))
                 self.assert_success(result)
                 self.assertIn('fixture-tool-complete', result.stdout + result.stderr)
                 self.assertEqual(sentinel.read_text(), 'actual-agy-tool-ok')
@@ -475,9 +475,9 @@ sys.exit(37)
         reason = terminal_skip_reason(IMAGE)
         if reason:
             self.skipTest(reason)
-        for state in ('', self.env['ANTIGRAVITY_CONTAINER_STATE_DIR']):
+        for state in ('', self.env['HULL_COBALT_STATE_DIR']):
             with self.subTest(state=state):
-                environment = self.env | {'ANTIGRAVITY_CONTAINER_STATE_DIR': state}
+                environment = self.env | {'HULL_COBALT_STATE_DIR': state}
                 self.ensure_qualification(environment)
                 master, slave = pty.openpty()
                 proc = subprocess.Popen([str(self.wrapper)], cwd=self.project, env=environment | {'TERM': 'xterm-256color'},

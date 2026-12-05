@@ -10,7 +10,7 @@ done
 for absent in dbus-daemon dbus-run-session gnome-keyring-daemon secret-tool; do
     if command -v "$absent" >/dev/null; then printf 'unexpected tool: %s\n' "$absent" >&2; exit 1; fi
 done
-[[ -f /opt/sandbox-egress/relay.py && -f /opt/sandbox-egress/mux.py && ! -e /opt/sandbox-egress/guard ]]
+[[ -f /opt/hull-egress/relay.py && -f /opt/hull-egress/mux.py && ! -e /opt/hull-egress/guard ]]
 agy --version
 agy --help >/dev/null
 openspec --version

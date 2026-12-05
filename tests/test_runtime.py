@@ -19,11 +19,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'network'))
 import agent_budgets  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-WRAPPER = ROOT / 'antigravity-container.sh'
-IMAGE = os.environ.get('ANTIGRAVITY_CONTAINER_IMAGE', 'localhost/antigravity-cli:latest')
-ENGINE_IMAGE = os.environ.get('ANTIGRAVITY_CONTAINER_ENGINE_IMAGE', 'localhost/antigravity-cli-engine:latest')
+WRAPPER = ROOT / 'hull-cobalt.sh'
+IMAGE = os.environ.get('HULL_COBALT_IMAGE', 'localhost/hull-cobalt:latest')
+ENGINE_IMAGE = os.environ.get('HULL_COBALT_ENGINE_IMAGE', 'localhost/hull-cobalt-engine:latest')
 # A small local image the library copies into its store (pinned, already in the engine).
-SAMPLE = os.environ.get('SANDBOX_TEST_ENGINE_SAMPLE', 'docker.io/library/alpine@sha256:'
+SAMPLE = os.environ.get('HULL_TEST_ENGINE_SAMPLE', 'docker.io/library/alpine@sha256:'
                         'c64c687cbea9300178b30c95835354e34c4e4febc4badfe27102879de0483b5e')
 ENABLED = os.environ.get('ANTIGRAVITY_RUNTIME_TESTS') == '1'
 
@@ -122,12 +122,12 @@ class RuntimeTests(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp(prefix='home-', dir=home_root)).resolve()
         self.addCleanup(shutil.rmtree, self.home)
         # The engine must see the staged CA bundle at this same native path.
-        self.env.update(ANTIGRAVITY_CONTAINER_IMAGE=IMAGE, ANTIGRAVITY_CONTAINER_STATE_DIR=str(self.state),
-                        ANTIGRAVITY_CONTAINER_NETWORK='unrestricted', HOME=str(self.home), TMPDIR=str(self.home))
+        self.env.update(HULL_COBALT_IMAGE=IMAGE, HULL_COBALT_STATE_DIR=str(self.state),
+                        HULL_COBALT_NETWORK='unrestricted', HOME=str(self.home), TMPDIR=str(self.home))
         self.env.pop('XDG_DATA_HOME', None)
 
     def shell(self, script, *options, **env):
-        return subprocess.run([str(WRAPPER), '--container-shell', *options], cwd=self.project,
+        return subprocess.run([str(WRAPPER), '--hull-shell', *options], cwd=self.project,
                               env=self.env | env, input='set -Eeuo pipefail\n' + script,
                               text=True, capture_output=True, timeout=90)
 
@@ -143,7 +143,7 @@ class RuntimeTests(unittest.TestCase):
             shutil.copy2(ROOT / name, context / name)
         for name in ('unknown-file', '.env', '.gemini/settings.json', '.local/share/keyrings/token',
                      '.git/config', 'custom-private-state/credentials', '.test-state/token',
-                     'keyring-session.sh', 'network/guard.c', 'network/bin/sandbox-egress-guard',
+                     'keyring-session.sh', 'network/guard.c', 'network/bin/hull-egress-guard',
                      'nested/Containerfile', 'nested/container-entrypoint.sh', 'nested/relay.py',
                      'nested/network/mux.py', 'nested/network/revisions.py', 'nested/.containerignore', 'docs/readme'):
             p = context / name
@@ -151,13 +151,13 @@ class RuntimeTests(unittest.TestCase):
             p.write_text('DUMMY-NOT-A-CREDENTIAL')
         (context / 'Containerfile').write_text(
             'FROM ' + IMAGE + '\n'
-            'COPY container-entrypoint.sh /usr/local/bin/antigravity-entrypoint\n'
-            'COPY network/relay.py network/mux.py network/revisions.py /antigravity-egress-probe/\n'
+            'COPY container-entrypoint.sh /usr/local/bin/hull-cobalt-entrypoint\n'
+            'COPY network/relay.py network/mux.py network/revisions.py /hull-cobalt-egress-probe/\n'
             'COPY . /antigravity-build-context/\n'
-            'RUN test -x /usr/local/bin/antigravity-entrypoint && '
-            'cmp /usr/local/bin/antigravity-entrypoint /antigravity-build-context/container-entrypoint.sh && '
-            'cmp /antigravity-egress-probe/relay.py /antigravity-build-context/network/relay.py && '
-            'cmp /antigravity-egress-probe/revisions.py /antigravity-build-context/network/revisions.py && '
+            'RUN test -x /usr/local/bin/hull-cobalt-entrypoint && '
+            'cmp /usr/local/bin/hull-cobalt-entrypoint /antigravity-build-context/container-entrypoint.sh && '
+            'cmp /hull-cobalt-egress-probe/relay.py /antigravity-build-context/network/relay.py && '
+            'cmp /hull-cobalt-egress-probe/revisions.py /antigravity-build-context/network/revisions.py && '
             'python3 -c ' + shlex.quote(
                 "from pathlib import Path; found = {str(p.relative_to('/antigravity-build-context')) "
                 "for p in Path('/antigravity-build-context').rglob('*') if p.is_file()}; "
@@ -181,7 +181,7 @@ class RuntimeTests(unittest.TestCase):
         proc = None
         owned = None
         try:
-            proc = subprocess.Popen([str(WRAPPER), '--container-shell'], cwd=self.project,
+            proc = subprocess.Popen([str(WRAPPER), '--hull-shell'], cwd=self.project,
                                     env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True)
             proc.stdin.write("trap '' TERM\necho shutdown-ready\nwhile :; do sleep 1; done\n")
@@ -251,7 +251,7 @@ class RuntimeTests(unittest.TestCase):
         worktree = self.base / 'worktree'
         subprocess.run(['git', '-C', str(repo), 'worktree', 'add', '-qb', 'test', str(worktree)], check=True)
         self.project = worktree
-        self.assert_success(self.shell('git status --porcelain\ngit rev-parse --git-common-dir\n', '--container-git-worktree'))
+        self.assert_success(self.shell('git status --porcelain\ngit rev-parse --git-common-dir\n', '--hull-git-worktree'))
         result = self.shell('git status --porcelain\n')
         self.assertNotEqual(result.returncode, 0)
 
@@ -267,7 +267,7 @@ class RuntimeTests(unittest.TestCase):
             try:
                 self.assert_success(self.shell(
                     'test ! -v CONTAINER_HOST\ntest ! -v DOCKER_HOST\ntest ! -S /run/podman/podman.sock\n',
-                    ANTIGRAVITY_CONTAINER_IMAGE=name))
+                    HULL_COBALT_IMAGE=name))
             finally:
                 subprocess.run(['podman', 'rmi', '--force', name], check=True, capture_output=True)
         finally:
@@ -286,7 +286,7 @@ import sys
 checks = [('/tmp', 512*1024*1024, True), ('/var/tmp', 512*1024*1024, False), ('/run', 32*1024*1024, False)]
 if sys.argv[1:] == ['shared']:
     # The shared-state home is an ephemeral tmpfs; the profile makes it executable.
-    checks.append(('/antigravity-home', 512*1024*1024, True))
+    checks.append(('/hull-home', 512*1024*1024, True))
 for path, limit, executable in checks:
     options, fs, super_options = mounts[path]
     assert fs == 'tmpfs', (path, fs)
@@ -317,19 +317,19 @@ for path, limit, executable in checks:
         self.assert_success(self.shell(
             'for path in /tmp /var/tmp; do test ! -e "$path/antigravity-ephemeral"; done\n'))
         # Shared state (the default): the home is an executable 512 MiB tmpfs.
-        result = self.shell('python3 -c ' + shlex.quote(probe) + ' shared\n', ANTIGRAVITY_CONTAINER_STATE_DIR='')
+        result = self.shell('python3 -c ' + shlex.quote(probe) + ' shared\n', HULL_COBALT_STATE_DIR='')
         self.assert_success(result)
-        self.assert_success(self.shell('test ! -e /antigravity-home/antigravity-ephemeral\n',
-                                       ANTIGRAVITY_CONTAINER_STATE_DIR=''))
+        self.assert_success(self.shell('test ! -e /hull-home/antigravity-ephemeral\n',
+                                       HULL_COBALT_STATE_DIR=''))
 
     def test_shared_gemini_state_is_the_default(self):
-        env = {k: v for k, v in self.env.items() if k != 'ANTIGRAVITY_CONTAINER_STATE_DIR'}
-        result = subprocess.run([str(WRAPPER), '--container-shell'], cwd=self.project, env=env,
-                                input='printf shared > /antigravity-home/.gemini/default-sentinel\n',
+        env = {k: v for k, v in self.env.items() if k != 'HULL_COBALT_STATE_DIR'}
+        result = subprocess.run([str(WRAPPER), '--hull-shell'], cwd=self.project, env=env,
+                                input='printf shared > /hull-home/.gemini/default-sentinel\n',
                                 text=True, capture_output=True, timeout=90)
         self.assert_success(result)
         self.assertEqual((self.home / '.gemini/default-sentinel').read_text(), 'shared')
-        self.assertFalse((self.home / '.local/share/antigravity-container').exists())
+        self.assertFalse((self.home / '.local/share/hull-cobalt').exists())
 
     def test_pseudo_terminals_and_device_masks(self):
         # agy runs tool commands in a PTY: the session must allocate one, while
@@ -376,7 +376,7 @@ print('observed-mask', oct(mask), 'file-mode', oct(mode))
 printf '#!/bin/bash\nexec python3 "$HOME/mode-probe.py"\n' > /tmp/probe-bin/agy
 chmod 755 /tmp/probe-bin/agy
 export PATH="/tmp/probe-bin:$PATH"
-exec /usr/local/bin/antigravity-entrypoint -p probe --settings '{"modelProvider":"gemini"}'
+exec /usr/local/bin/hull-cobalt-entrypoint -p probe --settings '{"modelProvider":"gemini"}'
 ''')
         self.assert_success(api)
         self.assertIn('observed-mask', api.stdout)
@@ -385,7 +385,7 @@ exec /usr/local/bin/antigravity-entrypoint -p probe --settings '{"modelProvider"
     def test_exit_code_and_concurrent_sessions(self):
         result = self.shell('exit 23\n')
         self.assertEqual(result.returncode, 23, result.stderr)
-        first = subprocess.Popen([str(WRAPPER), '--container-shell'], cwd=self.project,
+        first = subprocess.Popen([str(WRAPPER), '--hull-shell'], cwd=self.project,
                                  env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         first.stdin.write('echo ready\nsleep 3\n')
         first.stdin.close()
@@ -400,7 +400,7 @@ exec /usr/local/bin/antigravity-entrypoint -p probe --settings '{"modelProvider"
                             'for tool in dbus-daemon dbus-run-session gnome-keyring-daemon secret-tool; do\n'
                             '    if command -v "$tool"; then exit 1; fi\n'
                             'done\n'
-                            'test "$ANTIGRAVITY_CONTAINER_CONFIG_DIR" = "$HOME/.gemini"\n',
+                            'test "$HULL_COBALT_CONFIG_DIR" = "$HOME/.gemini"\n',
                             DBUS_SESSION_BUS_ADDRESS='unix:path=/run/user/1000/bus')
         self.assert_success(result)
         # Account mode without credentials: agy selects file token storage and
@@ -418,7 +418,7 @@ exec /usr/local/bin/antigravity-entrypoint -p probe --settings '{"modelProvider"
                                 stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=30)
         self.assert_success(result)
         result = subprocess.run([str(WRAPPER), '--version'], cwd=self.project,
-                                env=self.env | {'ANTIGRAVITY_YOLO': '1'},
+                                env=self.env | {'HULL_COBALT_YOLO': '1'},
                                 stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=30)
         self.assert_success(result)
         config = self.state / '.gemini/antigravity-cli'
@@ -434,7 +434,7 @@ exec /usr/local/bin/antigravity-entrypoint -p probe --settings '{"modelProvider"
     def engine_budgets(self):
         return engine_budgets(self.env)
 
-    # Session hardening baseline (B01-B05), ported from claude-container and codex-container.
+    # Session hardening baseline (B01-B05), ported from hull-amber and hull-jade.
     def test_effective_hardening_and_budgets(self):
         # Budgets apply as the engine allows: cgroup limits only for delegated
         # controllers, the process rlimit as fallback, and a notice otherwise.
@@ -472,8 +472,8 @@ CHECK
 git --version >/dev/null && openspec --version >/dev/null && agy --version >/dev/null
 """
         cases = ((dict(), (6 << 30, 4 * 10**9, 1024)),
-                 (dict(ANTIGRAVITY_CONTAINER_MEMORY_LIMIT='1536m', ANTIGRAVITY_CONTAINER_CPU_LIMIT='1.5',
-                       ANTIGRAVITY_CONTAINER_PIDS_LIMIT='256'), (1536 << 20, 1500000000, 256)))
+                 (dict(HULL_COBALT_MEMORY_LIMIT='1536m', HULL_COBALT_CPU_LIMIT='1.5',
+                       HULL_COBALT_PIDS_LIMIT='256'), (1536 << 20, 1500000000, 256)))
         for env, expected in cases:
             with self.subTest(env=env):
                 arguments = 'set -- ' + ' '.join(map(shlex.quote, [*map(str, expected),
@@ -499,7 +499,7 @@ git --version >/dev/null && openspec --version >/dev/null && agy --version >/dev
                             '    for _ in range(200):\n        children.append(subprocess.Popen(["sleep", "30"]))\n'
                             'except (BlockingIOError, OSError):\n    print("PIDS_BUDGET_ENFORCED")\n'
                             'finally:\n    [child.kill() for child in children]\nCHECK\n',
-                            ANTIGRAVITY_CONTAINER_PIDS_LIMIT='128')
+                            HULL_COBALT_PIDS_LIMIT='128')
         self.assert_success(result)
         self.assertIn('PIDS_BUDGET_ENFORCED', result.stdout)
 
@@ -525,7 +525,7 @@ bwrap --ro-bind / / --dev /dev --proc /proc --unshare-all true && echo BWRAP_OK
                             '            children.append(subprocess.Popen(["sleep", "60"]))\n'
                             '    except (BlockingIOError, OSError):\n        pass\n    return len(children)\n'
                             'first, second = spawn(100), spawn(200)\n[child.kill() for child in children]\n'
-                            'print("PROCESSES", first, second)\nCHECK\n', ANTIGRAVITY_CONTAINER_PIDS_LIMIT='128')
+                            'print("PROCESSES", first, second)\nCHECK\n', HULL_COBALT_PIDS_LIMIT='128')
         self.assert_success(result)
         counts = next(line.split()[1:] for line in result.stdout.splitlines() if line.startswith('PROCESSES'))
         first, second = map(int, counts)
@@ -543,13 +543,13 @@ bwrap --ro-bind / / --dev /dev --proc /proc --unshare-all true && echo BWRAP_OK
     def test_session_lifetime_limit_and_early_exit(self):
         existing = self.session_names()
         started = time.monotonic()
-        result = self.shell('sleep 60\n', ANTIGRAVITY_CONTAINER_RUN_TIMEOUT='3')
+        result = self.shell('sleep 60\n', HULL_COBALT_RUN_TIMEOUT='3')
         self.assertLess(time.monotonic() - started, 45)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f'session lifetime limit reached (3 s); exit status {result.returncode}', result.stderr)
         print(f'lifetime expiry status: {result.returncode}')
         self.assertEqual(self.session_names(), existing)
-        result = self.shell('exit 7\n', ANTIGRAVITY_CONTAINER_RUN_TIMEOUT='30')
+        result = self.shell('exit 7\n', HULL_COBALT_RUN_TIMEOUT='30')
         self.assertEqual(result.returncode, 7)
         self.assertNotIn('lifetime limit', result.stderr)
 
@@ -560,12 +560,12 @@ bwrap --ro-bind / / --dev /dev --proc /proc --unshare-all true && echo BWRAP_OK
         self.assertIn('refusing sensitive workspace ' + str(self.project), result.stderr)
         self.assertEqual(self.session_names(), existing)
 
-    # Toolchain library (adopt-sandbox-ref-16), adapted from the Pi port.
+    # Toolchain library (adopt-hull-ref-16), adapted from the Pi port.
     def engine(self, *args, timeout=30):
         return subprocess.run(['podman', *args], capture_output=True, text=True, timeout=timeout)
 
     def toolchain(self, *args, **env):
-        return subprocess.run([str(WRAPPER), '--container-toolchain', *args], cwd=self.project,
+        return subprocess.run([str(WRAPPER), '--hull-toolchain', *args], cwd=self.project,
                               env=self.env | env, text=True, capture_output=True, timeout=300)
 
     def archive_recipe(self, name, commands, **values):
@@ -593,7 +593,7 @@ bwrap --ro-bind / / --dev /dev --proc /proc --unshare-all true && echo BWRAP_OK
         return recipe_path
 
     def test_toolchain_library_sources_environment_and_read_only_mount(self):
-        library = self.home / '.local/share/sandbox-toolchains'
+        library = self.home / '.local/share/hull-toolchains'
         self.assert_success(self.toolchain('add', str(self.archive_recipe('hello', {'hello': 'hello'}))))
         # A default toolchain providing node and python3 never replaces the runtime's own.
         self.assert_success(self.toolchain('add', str(self.archive_recipe(
@@ -658,7 +658,7 @@ echo settings-ok
         self.assertIn('settings-ok', result.stdout)
 
     def test_toolchain_library_can_be_omitted(self):
-        result = self.shell('test ! -e /toolchains\necho omitted\n', ANTIGRAVITY_CONTAINER_TOOLCHAINS='0')
+        result = self.shell('test ! -e /toolchains\necho omitted\n', HULL_COBALT_TOOLCHAINS='0')
         self.assert_success(result)
         self.assertIn('omitted', result.stdout)
 
@@ -686,17 +686,17 @@ class SessionEngineTests(unittest.TestCase):
         self.project.mkdir()
         # Bind sources (the session's hosts file, the store) must exist at the same
         # path for the engine service: the disposable runner supplies a native volume.
-        self.native = Path(tempfile.mkdtemp(prefix='sandbox-engine-', dir=os.environ.get('SANDBOX_TEST_STATE_ROOT')))
+        self.native = Path(tempfile.mkdtemp(prefix='hull-engine-', dir=os.environ.get('HULL_TEST_STATE_ROOT')))
         self.addCleanup(shutil.rmtree, self.native, True)
         self.host_home = self.native / 'home'
         self.host_home.mkdir(mode=0o700)
         self.env = {'PATH': os.environ['PATH'], 'HOME': str(self.host_home), 'TMPDIR': str(self.native),
-                    'ANTIGRAVITY_CONTAINER_NETWORK': 'unrestricted', 'ANTIGRAVITY_CONTAINER_MAINTENANCE': '1',
-                    'ANTIGRAVITY_CONTAINER_IMAGE': IMAGE, 'ANTIGRAVITY_CONTAINER_ENGINE_IMAGE': ENGINE_IMAGE,
-                    'ANTIGRAVITY_CONTAINER_STATE_DIR': str(self.native / 'state')}
+                    'HULL_COBALT_NETWORK': 'unrestricted', 'HULL_COBALT_MAINTENANCE': '1',
+                    'HULL_COBALT_IMAGE': IMAGE, 'HULL_COBALT_ENGINE_IMAGE': ENGINE_IMAGE,
+                    'HULL_COBALT_STATE_DIR': str(self.native / 'state')}
         if os.environ.get('CONTAINER_HOST'):
             self.env['CONTAINER_HOST'] = os.environ['CONTAINER_HOST']
-        self.add_image('sample', 'localhost/sandbox-test-sample:1')
+        self.add_image('sample', 'localhost/hull-test-sample:1')
 
     def toolchain(self, *args):
         # Operator recipes stay outside the directory the command runs from.
@@ -716,14 +716,14 @@ class SessionEngineTests(unittest.TestCase):
                         env=self.env, cwd=self.project, capture_output=True, timeout=300)
 
     def shell(self, script, timeout=180, **overrides):
-        return subprocess.run([str(WRAPPER), '--container-shell'], cwd=self.project, env=self.env | overrides,
+        return subprocess.run([str(WRAPPER), '--hull-shell'], cwd=self.project, env=self.env | overrides,
                               input='set -Eeuo pipefail\n' + script, text=True, capture_output=True, timeout=timeout)
 
     def assert_success(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def engines(self):
-        listing = subprocess.run(['podman', 'ps', '--all', '--filter', 'label=sandbox-engine.owner',
+        listing = subprocess.run(['podman', 'ps', '--all', '--filter', 'label=hull-engine.owner',
                                   '--format', '{{.Names}}'], capture_output=True, text=True, check=True).stdout
         return [name for name in listing.split() if name.startswith(self.project.name + '-engine-')]
 
@@ -736,24 +736,24 @@ test "$CONTAINER_HOST" = tcp://127.0.0.1:2375
 test "$DOCKER_HOST" = tcp://127.0.0.1:2375
 test ! -S /run/podman/podman.sock
 test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
-view=$(podman run --rm --network=none localhost/sandbox-test-sample:1 sh -c \
+view=$(podman run --rm --network=none localhost/hull-test-sample:1 sh -c \
   'echo "$(cat /proc/1/comm) $(ls /proc | grep -c "^[0-9]") $(cat /proc/sys/kernel/hostname) $(ls -A /run/secrets 2>/dev/null | wc -l)"')
 set -- $view
 test "$1" = sh && test "$2" -le 4 && test "$3" != "$(cat /proc/sys/kernel/hostname)" && test "$4" = 0
 echo "NESTED_VIEW $view"
-podman run --rm --network=none -v "$PWD:$PWD" -w "$PWD" localhost/sandbox-test-sample:1 sh -c 'echo nested > nested-file'
+podman run --rm --network=none -v "$PWD:$PWD" -w "$PWD" localhost/hull-test-sample:1 sh -c 'echo nested > nested-file'
 test "$(stat -c %u nested-file)" = "$(id -u)"
-podman run --rm --network=none -v /etc:/outside:ro localhost/sandbox-test-sample:1 grep -q k8s-file /outside/containers/containers.conf
-! podman rmi localhost/sandbox-test-sample:1
-podman image exists localhost/sandbox-test-sample:1
+podman run --rm --network=none -v /etc:/outside:ro localhost/hull-test-sample:1 grep -q k8s-file /outside/containers/containers.conf
+! podman rmi localhost/hull-test-sample:1
+podman image exists localhost/hull-test-sample:1
 # Builds and the extraction of new layers (pull, load) chroot (design D4).
-mkdir .build-context && printf 'FROM localhost/sandbox-test-sample:1\nRUN echo built > /built\n' > .build-context/Containerfile
-podman build --quiet --pull=never --tag localhost/sandbox-test-built:1 .build-context >/dev/null
-test "$(podman run --rm --network=none localhost/sandbox-test-built:1 cat /built)" = built
-podman save --quiet --output .built.tar localhost/sandbox-test-built:1
-podman rmi localhost/sandbox-test-built:1 >/dev/null
+mkdir .build-context && printf 'FROM localhost/hull-test-sample:1\nRUN echo built > /built\n' > .build-context/Containerfile
+podman build --quiet --pull=never --tag localhost/hull-test-built:1 .build-context >/dev/null
+test "$(podman run --rm --network=none localhost/hull-test-built:1 cat /built)" = built
+podman save --quiet --output .built.tar localhost/hull-test-built:1
+podman rmi localhost/hull-test-built:1 >/dev/null
 podman load --quiet --input .built.tar >/dev/null
-podman image exists localhost/sandbox-test-built:1
+podman image exists localhost/hull-test-built:1
 rm -rf .build-context .built.tar
 echo ENGINE_SESSION_OK
 """)
@@ -770,8 +770,8 @@ echo ENGINE_SESSION_OK
             self.skipTest('the engine does not use the process rlimit fallback')
         start_crowd(self, self.env, 520)
         result = self.shell('test "$(grep "^Max processes" /proc/self/limits | tr -s " " | cut -d" " -f3,4)" = "512 512"\n'
-                            'podman run --rm --network=none localhost/sandbox-test-sample:1 true\n'
-                            'echo NESTED_BESIDE_CROWD_OK\n', ANTIGRAVITY_CONTAINER_PIDS_LIMIT='512')
+                            'podman run --rm --network=none localhost/hull-test-sample:1 true\n'
+                            'echo NESTED_BESIDE_CROWD_OK\n', HULL_COBALT_PIDS_LIMIT='512')
         self.assert_success(result)
         self.assertIn('NESTED_BESIDE_CROWD_OK', result.stdout)
         self.assertIn('container engine process budget enforced through the process rlimit (460 tasks', result.stderr)
@@ -787,7 +787,7 @@ echo ENGINE_SESSION_OK
     def test_live_image_and_isolated_concurrent_sessions(self):
         # session-container-engine: Image added during a session / Two sessions.
         marker = self.project / '.image-added'
-        first = subprocess.Popen([str(WRAPPER), '--container-shell'], cwd=self.project, env=self.env,
+        first = subprocess.Popen([str(WRAPPER), '--hull-shell'], cwd=self.project, env=self.env,
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         def stop_first():
             if first.poll() is None:
@@ -800,10 +800,10 @@ echo ENGINE_SESSION_OK
 
         self.addCleanup(stop_first)
         first.stdin.write(r"""set -Eeuo pipefail
-podman run -d --name first-session-marker --network=none localhost/sandbox-test-sample:1 sleep 120 >/dev/null
+podman run -d --name first-session-marker --network=none localhost/hull-test-sample:1 sleep 120 >/dev/null
 echo FIRST_READY
 while [ ! -e .image-added ]; do sleep 0.2; done
-podman run --rm --network=none localhost/sandbox-test-live:1 true
+podman run --rm --network=none localhost/hull-test-live:1 true
 echo LIVE_IMAGE_OK
 podman rm -f -t 0 first-session-marker >/dev/null
 """)
@@ -816,7 +816,7 @@ podman rm -f -t 0 first-session-marker >/dev/null
         second = self.shell('! podman container exists first-session-marker\n'
                             'test -z "$(podman ps --all --quiet)"\necho SECOND_ISOLATED\n')
         self.assert_success(second)
-        self.add_image('live', 'localhost/sandbox-test-live:1')
+        self.add_image('live', 'localhost/hull-test-live:1')
         marker.touch()
         stdout, stderr = first.communicate(timeout=180)
         self.assertEqual(first.returncode, 0, stdout + stderr)

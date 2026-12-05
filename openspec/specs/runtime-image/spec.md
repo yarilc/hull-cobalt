@@ -36,12 +36,12 @@ The image SHALL disable automatic `agy` updates during sessions. Updates SHALL h
 - **THEN** `agy` uses the image binary without attempting to replace it and writes state or caches only to the designated paths
 
 #### Scenario: Refresh requested
-- **WHEN** `--container-build` is requested after the recorded version or checksum changed
+- **WHEN** `--hull-build` is requested after the recorded version or checksum changed
 - **THEN** the build downloads the recorded artifacts again, verifies their checksums and labels the image with the new build-inputs hash
 - **AND** the installed version equals the recorded version rather than the latest published release
 
 ### Requirement: Explicit image build inputs
-The image build context SHALL deny local inputs by default and allow only root-level `Containerfile`, `container-entrypoint.sh` and `.containerignore`, plus `network/relay.py` and `network/mux.py`, which the image copies to `/opt/sandbox-egress/`. The image SHALL NOT contain the guard. New local inputs SHALL require deliberate allowlist changes. The image SHALL carry a `build-inputs-hash` label over `Containerfile`, `.containerignore`, `network/relay.py`, `network/mux.py` and `container-entrypoint.sh`, and a launch SHALL refuse an image whose label does not match. Unknown files, credentials, configuration, and other nested files SHALL remain excluded independently of Git tracking or ignore rules.
+The image build context SHALL deny local inputs by default and allow only root-level `Containerfile`, `container-entrypoint.sh` and `.containerignore`, plus `network/relay.py` and `network/mux.py`, which the image copies to `/opt/hull-egress/`. The image SHALL NOT contain the guard. New local inputs SHALL require deliberate allowlist changes. The image SHALL carry a `build-inputs-hash` label over `Containerfile`, `.containerignore`, `network/relay.py`, `network/mux.py` and `container-entrypoint.sh`, and a launch SHALL refuse an image whose label does not match. Unknown files, credentials, configuration, and other nested files SHALL remain excluded independently of Git tracking or ignore rules.
 
 #### Scenario: Unknown or sensitive files exist
 - **WHEN** the build context contains unknown files, `.env`, local authentication/configuration, state, or nested directories
@@ -61,13 +61,13 @@ The image build context SHALL deny local inputs by default and allow only root-l
 
 #### Scenario: Entrypoint change makes the image stale
 - **WHEN** `container-entrypoint.sh` changes after the image was built
-- **THEN** a launch without `--container-build` stops naming the rebuild command
+- **THEN** a launch without `--hull-build` stops naming the rebuild command
 
 ### Requirement: Runtime image inputs are pinned
 The image recipe SHALL install an exact `@fission-ai/openspec` version recorded in the repository and SHALL reference the base image by registry digest. No floating tag, `latest` specifier or version range SHALL select an image input. Sessions SHALL NOT change the installed `agy` or OpenSpec version.
 
 #### Scenario: Build uses recorded versions
-- **WHEN** the image is built with `--container-build`
+- **WHEN** the image is built with `--hull-build`
 - **THEN** `agy --version` and `openspec --version` in the resulting image report exactly the recorded versions
 - **AND** the base layer comes from the recorded digest
 
@@ -79,7 +79,7 @@ The image recipe SHALL install an exact `@fission-ai/openspec` version recorded 
 The Antigravity notes in `README.md` SHALL describe the update procedure:
 - read the official release manifest for each supported architecture;
 - record the new `agy` version, artifact URLs and SHA-512 values, the OpenSpec version or the base digest in the recipe;
-- rebuild explicitly with `--container-build`;
+- rebuild explicitly with `--hull-build`;
 - rerun the credential-free and real-engine checks, including the keyring checks;
 - record the tested versions with the date in the validation record.
 
@@ -106,7 +106,7 @@ Offline and provider launches SHALL resolve the selected runtime image to its im
 - **THEN** startup fails before agent execution
 
 ### Requirement: Proxy image acquisition requires maintenance and a digest
-Provider mode SHALL use the immutable egress proxy image named by `ANTIGRAVITY_CONTAINER_EGRESS_IMAGE`. An absent proxy image SHALL be pulled only with exact `ANTIGRAVITY_CONTAINER_MAINTENANCE=1` and only when the reference is pinned by digest. Otherwise startup SHALL fail with maintenance guidance before agent execution.
+Provider mode SHALL use the immutable egress proxy image named by `HULL_COBALT_EGRESS_IMAGE`. An absent proxy image SHALL be pulled only with exact `HULL_COBALT_MAINTENANCE=1` and only when the reference is pinned by digest. Otherwise startup SHALL fail with maintenance guidance before agent execution.
 
 #### Scenario: Proxy image absent without authorization
 - **WHEN** the proxy image is absent and maintenance is not authorized or the reference has no digest
@@ -136,11 +136,11 @@ Before Debian `ca-certificates` is installed, the recipe SHALL verify HTTPS pack
 - **AND** the Debian `ca-certificates` package is installed
 
 #### Scenario: Host CA trust disabled
-- **WHEN** setup or `--container-build` builds the runtime image with host CA trust disabled
+- **WHEN** setup or `--hull-build` builds the runtime image with host CA trust disabled
 - **THEN** the build receives no host CA bundle and verifies only against the base image's roots
 
 #### Scenario: TLS-intercepting network with host CA trust
-- **WHEN** setup or `--container-build` builds the runtime image with host CA trust enabled and a CA bundle that includes the network's interception CA
+- **WHEN** setup or `--hull-build` builds the runtime image with host CA trust enabled and a CA bundle that includes the network's interception CA
 - **THEN** the build receives that bundle only as a build secret, the HTTPS package fetches verify against it, and the build completes
 
 #### Scenario: Host CA bundle is not persisted
@@ -183,7 +183,7 @@ The runtime image selection SHALL continue to apply to the agy or shell containe
 
 #### Scenario: Runtime image is overridden
 
-- **WHEN** ANTIGRAVITY_CONTAINER_IMAGE selects a custom runtime and a session uses an installed image toolchain
+- **WHEN** HULL_COBALT_IMAGE selects a custom runtime and a session uses an installed image toolchain
 - **THEN** the session uses the requested runtime and starts its engine from the separate prepared engine image
 
 #### Scenario: Required engine image is missing

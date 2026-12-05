@@ -2,11 +2,11 @@
 # Execute credential-free acceptance from native Linux volume storage.
 set -Eeuo pipefail
 root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-image=${ANTIGRAVITY_CONTAINER_IMAGE:-localhost/antigravity-cli:latest}
+image=${HULL_COBALT_IMAGE:-localhost/hull-cobalt:latest}
 command -v podman >/dev/null || { printf 'Podman is required\n' >&2; exit 1; }
 info=$(podman info --format '{{.Host.Security.Rootless}} {{.Host.OS}}')
 [[ "$info" == 'true linux' ]] || { printf 'A Linux rootless Podman engine is required\n' >&2; exit 1; }
-podman image exists "$image" || { printf 'Build the image first: ANTIGRAVITY_CONTAINER_NETWORK=unrestricted ANTIGRAVITY_CONTAINER_MAINTENANCE=1 ANTIGRAVITY_CONTAINER_IMAGE=%s ./antigravity-container.sh --container-build --version\n' "$image" >&2; exit 1; }
+podman image exists "$image" || { printf 'Build the image first: HULL_COBALT_NETWORK=unrestricted HULL_COBALT_MAINTENANCE=1 HULL_COBALT_IMAGE=%s ./hull-cobalt.sh --hull-build --version\n' "$image" >&2; exit 1; }
 # Mode selection: the default runs the unrestricted runtime suite. The agy
 # image is the runner: it provides Python 3.11, Bash, Git, OpenSSL and the
 # Podman client.
@@ -25,10 +25,10 @@ case "${1:-}" in
     --guard|--guard-idle)
         pattern=test_guard.py
         guard_toolchain=$(podman image inspect --format '{{.Id}}' \
-            "${SANDBOX_GUARD_TOOLCHAIN:-localhost/antigravity-guard-toolchain:development}")
-        guard_environment=(--env SANDBOX_GUARD_TESTS=1 --env "SANDBOX_GUARD_TOOLCHAIN=$guard_toolchain")
+            "${HULL_GUARD_TOOLCHAIN:-localhost/hull-cobalt-guard-toolchain:development}")
+        guard_environment=(--env HULL_GUARD_TESTS=1 --env "HULL_GUARD_TOOLCHAIN=$guard_toolchain")
         if [[ "$1" == --guard-idle ]]; then
-            guard_environment+=(--env SANDBOX_IDLE_TESTS=1)
+            guard_environment+=(--env HULL_IDLE_TESTS=1)
             set -- "$1" -k test_guarded_multiplex_idle_resume "${@:2}"
         fi
         ;;
@@ -66,11 +66,11 @@ podman run --rm --interactive --userns=keep-id --user "$(id -u):$(id -g)" \
     --volume "$root:$root:$project_mode" --volume "$native_root:$native_root:rw" \
     --volume "$host_socket:/run/podman/podman.sock:rw" --workdir "$root" \
     --env CONTAINER_HOST=unix:///run/podman/podman.sock \
-    --env ANTIGRAVITY_RUNTIME_TESTS=1 --env SANDBOX_RUNTIME_TESTS=1 \
+    --env ANTIGRAVITY_RUNTIME_TESTS=1 --env HULL_RUNTIME_TESTS=1 \
     --env "ANTIGRAVITY_TEST_STATE_ROOT=$native_root" \
-    --env "SANDBOX_TEST_STATE_ROOT=$native_root" "${guard_environment[@]}" \
-    --env "ANTIGRAVITY_CONTAINER_IMAGE=$image" --env HOME=/tmp \
+    --env "HULL_TEST_STATE_ROOT=$native_root" "${guard_environment[@]}" \
+    --env "HULL_COBALT_IMAGE=$image" --env HOME=/tmp \
     --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777 \
-    --mount type=tmpfs,destination=/sandbox-test-tmp,tmpfs-mode=0700,U=true,tmpfs-size=1g \
-    --env SANDBOX_TEST_TMPDIR=/sandbox-test-tmp \
+    --mount type=tmpfs,destination=/hull-test-tmp,tmpfs-mode=0700,U=true,tmpfs-size=1g \
+    --env HULL_TEST_TMPDIR=/hull-test-tmp \
     --entrypoint python3 "$image" -B -m unittest discover -s tests -p "$pattern" -v "$@"

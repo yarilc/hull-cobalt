@@ -8,10 +8,10 @@ while retaining operator control of destinations and client package verification
 ## Requirements
 
 ### Requirement: Operator-managed mirror library
-The host SHALL provide `--container-mirror` `add <profile.json>`, `list`, `remove <name>` and `verify [<name>]` through each wrapper, storing validated, versioned operator profiles on protected native storage on Linux, or under `<host_root>/shared/mirrors` when a macOS (`virtiofs` POSIX `0700`) or Windows (host-NTFS-ACL-verified `drvfs`) host sandbox data root is active. `add` SHALL treat its argument strictly as a profile file path. Go upstreams MAY declare an HTTPS `sumdb` origin; verification SHALL work on Python 3.9+ and check `sumdb` origins.
+The host SHALL provide `--hull-mirror` `add <profile.json>`, `list`, `remove <name>` and `verify [<name>]` through each wrapper, storing validated, versioned operator profiles on protected native storage on Linux, or under `<host_root>/shared/mirrors` when a macOS (`virtiofs` POSIX `0700`) or Windows (host-NTFS-ACL-verified `drvfs`) host sandbox data root is active. `add` SHALL treat its argument strictly as a profile file path. Go upstreams MAY declare an HTTPS `sumdb` origin; verification SHALL work on Python 3.9+ and check `sumdb` origins.
 
 #### Scenario: Catalog profile
-- **WHEN** the operator passes a bare non-existent name such as `rocky9` to `--container-mirror add`
+- **WHEN** the operator passes a bare non-existent name such as `rocky9` to `--hull-mirror add`
 - **THEN** the command treats it as a file path, fails before any fetch or library creation, and leaves the library unchanged
 
 #### Scenario: Reviewed public language catalog profiles
@@ -20,7 +20,7 @@ The host SHALL provide `--container-mirror` `add <profile.json>`, `list`, `remov
 - **AND** `list` displays only installed profiles without listing bundled catalog entries
 
 #### Scenario: List shows installed profiles only
-- **WHEN** the operator runs `--container-mirror list` on an empty or missing library
+- **WHEN** the operator runs `--hull-mirror list` on an empty or missing library
 - **THEN** the output shows the mirror library path and states that no mirror profiles are installed, without creating a missing library or listing bundled catalog entries
 
 #### Scenario: Operator profile file
@@ -29,12 +29,12 @@ The host SHALL provide `--container-mirror` `add <profile.json>`, `list`, `remov
 - **AND** relative file and Windows drive paths follow the host command's existing context rules
 
 #### Scenario: Windows drive operator profile file
-- **WHEN** the operator invokes `--container-mirror add` through the Windows entry with an explicit Windows drive path or a relative path resolving onto a mounted Windows drive outside the writable workspace, widened worktree, state, and entry mounts
+- **WHEN** the operator invokes `--hull-mirror add` through the Windows entry with an explicit Windows drive path or a relative path resolving onto a mounted Windows drive outside the writable workspace, widened worktree, state, and entry mounts
 - **THEN** the command accepts the regular non-symlink file without requiring POSIX mode bits on the Windows drive mount and publishes the validated profile atomically into `<host_root>/shared/mirrors` (or protected native storage when no host sandbox root is active)
 - **AND** it still rejects symlink aliases, files overlapping writable mounts, unsafe native Linux paths, and any mirror library path outside protected native storage or the host-verified Windows sandbox root
 
 #### Scenario: Host-backed mirror library survives Podman Machine recreation
-- **WHEN** the operator installs mirror profiles through the macOS or Windows entry, recreates the dedicated `sandboxes` Podman Machine, and runs `--container-mirror list` or starts a mirror-enabled session after setup
+- **WHEN** the operator installs mirror profiles through the macOS or Windows entry, recreates the dedicated `hull` Podman Machine, and runs `--hull-mirror list` or starts a mirror-enabled session after setup
 - **THEN** the profiles stored under `<host_root>/shared/mirrors/` remain available across wrappers without reinstalling them
 - **AND** concurrent mirror operations on host shares serialize safely without corrupting profile files
 
@@ -46,7 +46,7 @@ The host SHALL provide `--container-mirror` `add <profile.json>`, `list`, `remov
 #### Scenario: Go upstream declares a separate checksum database origin
 - **WHEN** a Go operator profile declares `sumdb` with an HTTPS `base_url` (and optional LAN `addresses`)
 - **THEN** validation normalizes the HTTPS prefix under the same credential-free and address-scope rules and rejects `sumdb` on non-Go ecosystems
-- **AND** `--container-mirror verify` probes both the primary Go module index and `sumdb` `latest` tree head
+- **AND** `--hull-mirror verify` probes both the primary Go module index and `sumdb` `latest` tree head
 
 #### Scenario: Invalid or writable profile source
 - **WHEN** a profile is malformed, mentions an unsupported ecosystem, contains credentials, or resolves into a writable mount
@@ -58,24 +58,24 @@ The host SHALL provide `--container-mirror` `add <profile.json>`, `list`, `remov
 - **AND** removing the profile excludes it from subsequent launches
 
 #### Scenario: Verification on host Python 3.9 and on timeout
-- **WHEN** the operator runs `--container-mirror verify [<name>]` on a supported native Linux host running Python 3.9 (such as Rocky Linux 9)
+- **WHEN** the operator runs `--hull-mirror verify [<name>]` on a supported native Linux host running Python 3.9 (such as Rocky Linux 9)
 - **THEN** the probe connects and reads repository metadata without failing on Python 3.11-only `asyncio` APIs
 - **AND** if an upstream probe times out, the command prints `<profile> <upstream> failed upstream unavailable` and returns exit status `1` instead of raising an uncaught `asyncio.TimeoutError`
 
 ### Requirement: Launch-time mirror profile selection
-In mirror-enabled modes, the launcher SHALL resolve installed default profiles and installed profiles named by `.sandbox-mirrors.json` or eligible default toolchains. The workspace file SHALL have bounded size and one `profiles` array. Uninstalled names in `.sandbox-mirrors.json` SHALL warn and be omitted, while uninstalled names declared only by toolchain `registries` SHALL be omitted silently. The launcher SHALL validate and snapshot effective profiles before launch.
+In mirror-enabled modes, the launcher SHALL resolve installed default profiles and installed profiles named by `.hull-mirrors.json` or eligible default toolchains. The workspace file SHALL have bounded size and one `profiles` array. Uninstalled names in `.hull-mirrors.json` SHALL warn and be omitted, while uninstalled names declared only by toolchain `registries` SHALL be omitted silently. The launcher SHALL validate and snapshot effective profiles before launch.
 
 #### Scenario: Project selection by name
 - **WHEN** the workspace requests a profile that is installed but not a default
 - **THEN** the profile is active for that launch and startup reports its name and revision
 
 #### Scenario: Unknown or malformed selection
-- **WHEN** `.sandbox-mirrors.json` names an uninstalled profile
+- **WHEN** `.hull-mirrors.json` names an uninstalled profile
 - **THEN** the launcher warns and omits that name
 - **AND** a malformed or oversized selection, duplicate JSON keys or a selection file outside the workspace fails mirror-enabled startup with a concise diagnostic
 
 #### Scenario: Uninstalled toolchain registry suggestion
-- **WHEN** an eligible default toolchain declares a profile name in `registries` that is not installed in the operator's mirror library and is not requested by `.sandbox-mirrors.json`
+- **WHEN** an eligible default toolchain declares a profile name in `registries` that is not installed in the operator's mirror library and is not requested by `.hull-mirrors.json`
 - **THEN** the launcher omits that name without printing a missing-profile warning and continues starting the session
 
 #### Scenario: Snapshot isolation

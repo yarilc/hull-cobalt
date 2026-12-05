@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sandbox_profile import GUARD, PROFILE, ROOT, SHELL_FIXTURE, env as name, fixture_root, test_setting
@@ -144,7 +144,7 @@ elif args[0]=='run' and os.environ.get('SETUP_TEST_GUARD_OUTPUT'):
         json.dump({'inputs': {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
                               for path in source.iterdir()},
                    'modes': [path.stat().st_mode & 0o777 for path in (source, output_dir)]}, snapshot)
-    (output_dir / 'sandbox-egress-guard').write_bytes(b'#!/bin/sh\n[ "$1" = --version ]\n')
+    (output_dir / 'hull-egress-guard').write_bytes(b'#!/bin/sh\n[ "$1" = --version ]\n')
 elif args[0]=='run' and '--cidfile' in args:
     with open(args[args.index('--cidfile')+1], 'w') as output: output.write('d'*64+'\n')
     sys.exit(17)
@@ -168,7 +168,7 @@ class SetupTests(unittest.TestCase):
         parent = test_setting('TEST_TMPDIR') or test_setting('TEST_STATE_ROOT')
         if not parent:
             parent = '/home/node' if Path('/home/node').is_dir() else str(Path.home())
-        self.tmp = tempfile.TemporaryDirectory(prefix='sandbox-setup-', dir=parent)
+        self.tmp = tempfile.TemporaryDirectory(prefix='hull-setup-', dir=parent)
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
         self.home = self.base / 'home'
@@ -302,6 +302,78 @@ class SetupTests(unittest.TestCase):
                     ('CA bundle file (inside the Linux Podman Machine)' if saved else 'CA bundle file')
                     + ' [/etc/ssl/certs/ca-certificates.crt]: ',
                 ])
+
+    def test_basic_provider_question_requires_a_choice_without_saved_preferences(self):
+        methods = tuple(PROFILE.auth)
+        selected = methods[-1]
+        with patch.dict(os.environ, self.env, clear=True), \
+                patch.object(setup.PROFILE, 'prompt_for_provider', True), \
+                patch.object(setup, 'verified_endpoint', return_value='default'), \
+                patch.object(setup, 'acknowledge_network', return_value=True) as acknowledge, \
+                patch.object(setup, 'resource_and_ca_questions'), \
+                patch('builtins.input', side_effect=['', 'unsupported', selected]) as answer, \
+                patch('builtins.print') as printed:
+            value, old = setup.questionnaire(advanced=False)
+        self.assertIsNone(old)
+        self.assertEqual(value['auth'], selected)
+        label = 'Provider (' + ', '.join(methods) + ') []: '
+        self.assertEqual([call.args[0] for call in answer.call_args_list], [label] * 3)
+        self.assertEqual(printed.call_args_list.count(call('Choose one of: ' + ', '.join(methods))), 2)
+        acknowledge.assert_called_once()
+
+    def test_basic_provider_question_uses_active_or_recovered_method_as_default(self):
+        root, release = self.release()
+        changed, saved = tuple(PROFILE.auth)[:2]
+        value = self.value | {'auth': saved}
+        common.save(release / 'override.json', value)
+        (release / 'override.json').replace(release / 'setup.json')
+        pointer = root / 'current'
+        pointer.symlink_to(release.relative_to(root))
+        host_root = self.base / 'hull'
+        host_root.mkdir(mode=0o700)
+        env = self.env | {'WRAPPER_HOST_SANDBOX_DIR': str(host_root),
+                          'WRAPPER_MACOS_INSTALLATION': str(root)}
+        common.save_host_preferences(value, env=env)
+        for restored, answer, expected in ((False, '', saved), (False, changed, changed), (True, '', saved)):
+            with self.subTest(restored=restored, answer=answer), \
+                    patch.dict(os.environ, env, clear=True), \
+                    patch.object(setup.PROFILE, 'prompt_for_provider', True), \
+                    patch.object(setup, 'verified_endpoint', return_value='default'), \
+                    patch.object(setup, 'acknowledge_network', return_value=True), \
+                    patch.object(setup, 'resource_and_ca_questions'), \
+                    patch('builtins.input', return_value=answer) as prompt, patch('builtins.print'):
+                if restored:
+                    pointer.unlink()
+                chosen, old = setup.questionnaire(advanced=False)
+                prompt.assert_called_once_with('Provider (' + ', '.join(PROFILE.auth) + f') [{saved}]: ')
+                self.assertEqual(old, None if restored else release)
+                self.assertEqual(chosen['auth'], expected)
+
+    def test_basic_provider_question_skips_profiles_with_zero_or_one_method(self):
+        for auth in ({}, {method: PROFILE.auth[method] for method in tuple(PROFILE.auth)[:1]}):
+            with self.subTest(auth=auth), patch.object(setup.PROFILE, 'auth', auth), \
+                    patch.object(setup.PROFILE, 'prompt_for_provider', True), \
+                    patch.object(setup, 'verified_endpoint', return_value='default'), \
+                    patch.object(setup, 'acknowledge_network', return_value=True), \
+                    patch.object(setup, 'resource_and_ca_questions'), patch('builtins.input') as prompt:
+                value = setup.basic_questionnaire(self.value.copy(), self.base, '')
+                prompt.assert_not_called()
+                self.assertEqual(value['auth'], next(iter(auth), 'none'))
+                self.assertEqual(value['network'], 'provider' if auth else 'mirror')
+
+    def test_cancelling_basic_provider_question_precedes_acknowledgement_and_preparation(self):
+        with patch.dict(os.environ, self.env, clear=True), \
+                patch.object(setup.PROFILE, 'prompt_for_provider', True), \
+                patch.object(setup, 'verified_endpoint', return_value='default'), \
+                patch.object(setup, 'acknowledge_network') as acknowledge, \
+                patch.object(setup, 'resource_and_ca_questions') as resources, \
+                patch('builtins.input', side_effect=EOFError), patch('builtins.print'), \
+                self.assertRaises(EOFError):
+            setup.questionnaire(advanced=False)
+        acknowledge.assert_not_called()
+        resources.assert_not_called()
+        self.assertFalse(self.calls())
+        self.assertFalse((self.home / '.local').exists())
 
     def test_basic_rejects_an_unreadable_bundle_before_preparation(self):
         value = self.value | {'trust_ca': True, 'ca_bundle': str(self.base / 'missing.pem')}
@@ -572,13 +644,13 @@ class SetupTests(unittest.TestCase):
         self.assertEqual((value['network'], value['endpoint']), ('unrestricted', 'local'))
         self.assertFalse(set(common.DELEGATION) & set(value))
         self.assertIn('The saved host Podman delegation was removed and will not be kept.', output)
-        self.assertIn('--container-toolchain add', output)
+        self.assertIn('--hull-toolchain add', output)
 
     def test_saved_delegation_stops_launches_until_setup_migrates_it(self):
         _, release = self.saved_delegation_release()
         path = release / 'setup.json'
         with self.assertRaisesRegex(common.SetupError, 'enable host Podman delegation, which was removed; rerun '
-                                                       '--container-setup'):
+                                                       '--hull-setup'):
             common.load(path)
         migrated = common.load(path, migrate=True)
         self.assertEqual(migrated, self.value)
@@ -882,8 +954,8 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
         with self.assertRaisesRegex(common.SetupError, 'must be an absolute path'):
             common.protect_mounts(self.value, unrestricted | {common.WINDOWS_ENTRY: 'C:\\checkout'}, workspace=app)
         # Shared sandbox machine config/state directories are protected against direct and saved-worktree mounts.
-        for env_name, sub in (('WRAPPER_WINDOWS_SANDBOX_CONFIG', 'sandboxes-cfg'),
-                              ('WRAPPER_WINDOWS_SANDBOX_STATE', 'sandboxes-state')):
+        for env_name, sub in (('WRAPPER_WINDOWS_SANDBOX_CONFIG', 'hull-cfg'),
+                              ('WRAPPER_WINDOWS_SANDBOX_STATE', 'hull-state')):
             protected = projects / sub
             with self.subTest(env_name=env_name):
                 with self.assertRaises(common.EntryOverlap):
@@ -1220,7 +1292,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
             self.assertEqual(setup.build_runtime(release, 'localhost/test:wrapper', env), identity)
         build.assert_not_called()
         command, used = run.call_args.args
-        self.assertEqual(command, ['bash', release / PROFILE.wrapper, '--container-build'])
+        self.assertEqual(command, ['bash', release / PROFILE.wrapper, '--hull-build'])
         self.assertEqual(used, env | {name('NETWORK'): 'unrestricted', name('IMAGE'): 'localhost/test:wrapper',
                                       name('TRUST_HOST_CA'): '0', name('CA_BUNDLE'): ''})
         self.assertEqual(used[name('MAINTENANCE')], '1')
@@ -1253,7 +1325,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
                 with patch.object(setup, 'run') as run, \
                         patch.object(setup, 'image_identity', return_value='sha256:' + 'b' * 64):
                     setup.prepare_artifacts(value, None, release, self.env, {'runtime': ''}, False, [])
-                build = next(c for c in run.call_args_list if c.args[0][-1:] == ['--container-build'])
+                build = next(c for c in run.call_args_list if c.args[0][-1:] == ['--hull-build'])
                 used = build.args[1]
                 self.assertEqual(used[name('TRUST_HOST_CA')], '1' if trusted else '0')
                 self.assertEqual(used[name('CA_BUNDLE')], str(bundle) if trusted else '')
@@ -1405,6 +1477,67 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
                     self.assertEqual(order, ['activate', 'reverify'])
                     self.assertEqual(reverify.call_args.args[1].parent, root / 'releases')
 
+    def test_selected_basic_provider_is_activated_only_after_passing_smoke(self):
+        self.value['runtime_dir'] = str(self.base / 'runtime')
+        root, old = self.release()
+        command = Path(self.value['command'])
+        setup.activate(root, old, command)
+        old_settings = (old / 'setup.json').read_bytes()
+        host_root = self.base / 'hull'
+        host_root.mkdir(mode=0o700)
+        env = self.env | {'WRAPPER_HOST_SANDBOX_DIR': str(host_root),
+                          'WRAPPER_MACOS_INSTALLATION': str(root)}
+        preferences = common.save_host_preferences(self.value, env=env)
+        old_preferences = preferences.read_bytes()
+        profile = PROFILE.policy_profile(KEY_METHOD)
+
+        def prepare(value, *_args, **_kwargs):
+            value['proxy_image'] = 'a' * 64
+
+        def smoke(value, release, _selinux):
+            self.assertEqual(value['auth'], KEY_METHOD)
+            runtime = common.runtime_environment(value, release, overrides=False)
+            self.assertEqual(runtime[name('NETWORK_PROFILE')], profile)
+            self.assertNotIn(CREDENTIAL, runtime)
+            if smoke_fails:
+                raise common.SetupError('synthetic smoke failure')
+
+        patches = dict(check_prerequisites=None, verified_endpoint='unix:///synthetic/podman.sock',
+                       acknowledge_network=True, resource_and_ca_questions=None, planned_paths=root,
+                       prepare_service=env, image_identity='', engine_delegation=([], 'systemd', '6.6'),
+                       prepare_state=[], selinux_enabled=False, reverify_toolchains=None, offer_toolchain_restore=None)
+        for smoke_fails in (True, False):
+            with self.subTest(smoke_fails=smoke_fails), contextlib.ExitStack() as stack:
+                stack.enter_context(patch.dict(os.environ, env, clear=True))
+                stack.enter_context(patch.object(setup.PROFILE, 'prompt_for_provider', True))
+                stack.enter_context(patch.object(setup.sys.stdin, 'isatty', return_value=True))
+                stack.enter_context(patch.object(setup.sys.stdout, 'isatty', return_value=True))
+                for attribute, result in patches.items():
+                    stack.enter_context(patch.object(setup, attribute, return_value=result))
+                stack.enter_context(patch.object(setup, 'prepare_artifacts', side_effect=prepare))
+                stack.enter_context(patch.object(setup, 'smoke', side_effect=smoke))
+                prompt = stack.enter_context(patch('builtins.input', return_value=KEY_METHOD))
+                printed = stack.enter_context(patch('builtins.print'))
+                if smoke_fails:
+                    with self.assertRaisesRegex(common.SetupError, 'synthetic smoke failure'):
+                        setup.main(advanced=False)
+                    self.assertEqual((root / 'current').resolve(), old)
+                    self.assertEqual((old / 'setup.json').read_bytes(), old_settings)
+                    self.assertEqual(preferences.read_bytes(), old_preferences)
+                    self.assertEqual(list(old.parent.iterdir()), [old])
+                else:
+                    setup.main(advanced=False)
+                    active = (root / 'current').resolve()
+                    self.assertNotEqual(active, old)
+                    saved = common.load(active / 'setup.json')
+                    self.assertEqual(saved['auth'], KEY_METHOD)
+                    self.assertEqual(json.loads(preferences.read_bytes())['auth'], KEY_METHOD)
+                    managed = common.runtime_environment(saved, active)
+                    self.assertEqual(managed[name('NETWORK_PROFILE')], profile)
+                    self.assertTrue(any(f'Supply {CREDENTIAL}' in str(item.args)
+                                        for item in printed.call_args_list))
+                prompt.assert_called_once_with('Provider (' + ', '.join(PROFILE.auth) + f') [{PROVIDER_METHOD}]: ')
+
     # SELinux engines (support-enforcing-selinux-sessions, design D3 and D4) -----
 
     def selinux_main(self, *, selinux=True, consent=True, accessible=(), label=None, extra_env=None):
@@ -1449,7 +1582,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
 
     def test_selinux_setup_labels_wrapper_owned_directories_with_consent(self):
         state = self.base / 'state'
-        library = self.home / '.local/share/sandbox-toolchains'
+        library = self.home / '.local/share/hull-toolchains'
         printed, labeled, smoke, events, error = self.selinux_main()
         self.assertIsNone(error)
         for path in (state, library):
@@ -1466,7 +1599,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
 
     def test_selinux_setup_leaves_usable_directories_and_other_engines_unchanged(self):
         state = self.base / 'state'
-        library = self.home / '.local/share/sandbox-toolchains'
+        library = self.home / '.local/share/hull-toolchains'
         for case, options in (('accessible', {'accessible': (state, library)}), ('no SELinux', {'selinux': False})):
             with self.subTest(case=case):
                 printed, labeled, smoke, events, error = self.selinux_main(**options)
@@ -1504,7 +1637,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
         _, release = self.release()
         for selinux in (True, False):
             with self.subTest(selinux=selinux), patch.dict(os.environ, self.env, clear=True), \
-                    patch.object(setup, 'run', return_value='SANDBOX_SETUP_SMOKE_OK\n') as run, \
+                    patch.object(setup, 'run', return_value='HULL_SETUP_SMOKE_OK\n') as run, \
                     patch.object(setup, 'label_for_containers') as label:
                 setup.smoke(self.value, release, selinux)
                 workspace = Path(run.call_args.kwargs['cwd'])
@@ -1611,7 +1744,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
 
     def toolchain_manifests(self, **bases):
         """Installed toolchains in the default library, each verified on the given base."""
-        library = self.home / '.local/share/sandbox-toolchains'
+        library = self.home / '.local/share/hull-toolchains'
         library.mkdir(mode=0o700, parents=True, exist_ok=True)
         for toolchain, base in bases.items():
             (library / toolchain).mkdir()
@@ -1640,12 +1773,12 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
         text = output.getvalue()
         self.assertIn('stale: verified on the new base', text)
         self.assertIn('failing: check failed (prefix: toolchain check failed for failing (status 1): x)', text)
-        self.assertIn('--container-toolchain verify failing succeeds', text)
+        self.assertIn('--hull-toolchain verify failing succeeds', text)
         self.assertNotIn('fresh', text)
 
     def test_setup_runs_no_toolchain_check_when_nothing_is_stale(self):
         _, release = self.release()
-        library = self.home / '.local/share/sandbox-toolchains'
+        library = self.home / '.local/share/hull-toolchains'
         output = io.StringIO()
         with patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(output), \
                 patch.object(setup, 'run_toolchain_verify') as verify:
@@ -1700,7 +1833,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
                                      'engine': 'e' * 64}, False, [])
             build.assert_not_called()
             compile_call = next(call for call in run.call_args_list if call.args[0][0] == 'bash')
-            self.assertEqual(compile_call.args[1]['SANDBOX_GUARD_TOOLCHAIN'], 'b' * 64)
+            self.assertEqual(compile_call.args[1]['HULL_GUARD_TOOLCHAIN'], 'b' * 64)
             self.assertEqual(compile_call.args[1][name('MAINTENANCE')], '1')
             self.assertEqual(value['proxy_image'], 'c' * 64)
             self.assertEqual(value['guard_sources_sha256'], common.source_identity(second))
@@ -1840,7 +1973,7 @@ exec python3 -c 'import json,os; print(json.dumps(sorted(k for k in os.environ i
         wrapper.write_text('''#!/bin/bash
 exec python3 -c 'import json,os,sys; print(json.dumps({"argv":sys.argv[1:],"stdin":sys.stdin.read(),"cwd":os.getcwd(),"pid":os.getpid(),"network":os.environ.get("@NETWORK@"),"maintenance":os.environ.get("@MAINTENANCE@")})); sys.exit(int(os.environ.get("SETUP_APP_EXIT","0")))' "$@"
 '''.replace('@NETWORK@', name('NETWORK')).replace('@MAINTENANCE@', MAINTENANCE))
-        args = ['--container-build', 'space value', '', '--version']
+        args = ['--hull-build', 'space value', '', '--version']
         env = self.env | {name('NETWORK'): '', name('MAINTENANCE'): '1', 'SETUP_APP_EXIT': '17'}
         proc = subprocess.Popen([str(command), *args], cwd=self.workspace, env=env,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -1858,7 +1991,7 @@ exec python3 -c 'import json,os,sys; print(json.dumps({"argv":sys.argv[1:],"stdi
         root, release = self.release()
         command = Path(self.value['command'])
         setup.activate(root, release, command)
-        for cwd, args, controls in ((self.base, [], {}), (self.workspace, ['--container-git-worktree'], {}),
+        for cwd, args, controls in ((self.base, [], {}), (self.workspace, ['--hull-git-worktree'], {}),
                                    (self.workspace, [], {name('STATE_DIR'): str(self.base),
                                                         CONFIG_ENV: '/some/shared/config'})):
             result = subprocess.run([str(command), *args], cwd=cwd, env=self.env | controls,
@@ -1908,7 +2041,7 @@ exec python3 -c 'import json,os,sys; print(json.dumps({"argv":sys.argv[1:],"stdi
         result = subprocess.run([str(command), '--version'], cwd=self.workspace, env=self.env,
                                 capture_output=True, text=True, timeout=10)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('--container-setup', result.stderr)
+        self.assertIn('--hull-setup', result.stderr)
         _, second = self.release('second')
         (second / WRAPPER).write_text('printf UPGRADED_WRAPPER')
         setup.activate(root, second, command)
@@ -2022,7 +2155,7 @@ printf 'APP_TTY=%s ARGS=%s\\n' "$terminal" "$*"
 ''')
         code, output = pty_run([str(command), '--version'], self.env, project, [])
         self.assertEqual(code, 0, output)
-        self.assertIn('APP_TTY=yes ARGS=--container-git-worktree --version', output)
+        self.assertIn('APP_TTY=yes ARGS=--hull-git-worktree --version', output)
 
     def test_saved_worktree_scope_leaves_host_commands_first(self):
         # The toolchain command must stay the first argument; sessions keep the scope.
@@ -2033,8 +2166,8 @@ printf 'APP_TTY=%s ARGS=%s\\n' "$terminal" "$*"
         project = self.base / 'projects/project'
         project.mkdir(parents=True)
         (release / WRAPPER).write_text('#!/bin/bash\nprintf "ARGS=%s\\n" "$*"\n')
-        for args, expected in ((['--container-toolchain', 'list'], 'ARGS=--container-toolchain list'),
-                               (['--version'], 'ARGS=--container-git-worktree --version')):
+        for args, expected in ((['--hull-toolchain', 'list'], 'ARGS=--hull-toolchain list'),
+                               (['--version'], 'ARGS=--hull-git-worktree --version')):
             with self.subTest(args=args):
                 result = subprocess.run([str(command), *args], cwd=project, env=self.env,
                                         capture_output=True, text=True, timeout=10)
@@ -2134,9 +2267,9 @@ printf 'APP_TTY=%s ARGS=%s\\n' "$terminal" "$*"
         for trust in (False, True):
             value = self.value | {'trust_ca': trust}
             with patch.dict(os.environ, self.env | {name('MAINTENANCE'): '1',
-                             CREDENTIAL: 'SYNTHETIC_SECRET'}, clear=True), patch.object(setup, 'run', return_value='SANDBOX_SETUP_SMOKE_OK\n') as run:
+                             CREDENTIAL: 'SYNTHETIC_SECRET'}, clear=True), patch.object(setup, 'run', return_value='HULL_SETUP_SMOKE_OK\n') as run:
                 setup.smoke(value, release)
-                self.assertEqual(run.call_args.args[0][-1], '--container-shell')
+                self.assertEqual(run.call_args.args[0][-1], '--hull-shell')
                 self.assertNotIn(name('MAINTENANCE'), run.call_args.args[1])
                 self.assertNotIn(CREDENTIAL, run.call_args.args[1])
                 self.assertIn('unrestricted ' + ('1' if trust else '0'), run.call_args.kwargs['input'])
@@ -2146,7 +2279,7 @@ printf 'APP_TTY=%s ARGS=%s\\n' "$terminal" "$*"
                 self.assertFalse(workspace.exists())
         value = self.value | {'memory_limit': '8g', 'cpu_limit': '1.5', 'pids_limit': '1024'}
         with patch.dict(os.environ, self.env | {name('MEMORY_LIMIT'): '1g'}, clear=True), \
-                patch.object(setup, 'run', return_value='SANDBOX_SETUP_SMOKE_OK\n') as run:
+                patch.object(setup, 'run', return_value='HULL_SETUP_SMOKE_OK\n') as run:
             setup.smoke(value, release)
             self.assertIn(' 8589934592 1500000000 1024 cpu,memory,pids cgroup systemd <<', run.call_args.kwargs['input'])
             self.assertEqual(run.call_args.args[1][name('MEMORY_LIMIT')], '8g')
@@ -2191,7 +2324,7 @@ printf 'APP_TTY=%s ARGS=%s\\n' "$terminal" "$*"
                 setup.smoke(self.value, release)
         self.assertTrue(run.call_args.kwargs['excerpt'])
         self.assertIn(setup.PREFIX + 'smoke: ' + setup.PREFIX + 'warning before exit', err.getvalue())
-        ready = setup.Captured('SANDBOX_SETUP_SMOKE_OK\n')
+        ready = setup.Captured('HULL_SETUP_SMOKE_OK\n')
         ready.stderr = setup.PREFIX + 'routine notice\n'
         with patch.object(setup, 'run', return_value=ready), patch('sys.stderr', new=io.StringIO()) as err:
             setup.smoke(self.value, release)
@@ -2207,19 +2340,19 @@ printf 'APP_TTY=%s ARGS=%s\\n' "$terminal" "$*"
         self.addCleanup(process.stop)
         _, release = self.release()
         value = self.value | {'network':'offline','auth':'none'}
-        passing='SANDBOX_QUALIFICATION_STATUS=locally-qualified\nSANDBOX_QUALIFICATION_OK\n'
+        passing='HULL_QUALIFICATION_STATUS=locally-qualified\nHULL_QUALIFICATION_OK\n'
         with patch.dict(os.environ,self.env | {CREDENTIAL:'SYNTHETIC_SECRET',
                         name('MAINTENANCE'):'1'},clear=True), \
-                patch.object(setup,'run',side_effect=[passing,'SANDBOX_SETUP_SMOKE_OK\n']) as run, \
+                patch.object(setup,'run',side_effect=[passing,'HULL_SETUP_SMOKE_OK\n']) as run, \
                 patch('builtins.print') as output:
             setup.smoke(value,release)
-            self.assertEqual(run.call_args_list[0].args[0][-1],'--container-qualify')
-            self.assertEqual(run.call_args_list[1].args[0][-1],'--container-shell')
+            self.assertEqual(run.call_args_list[0].args[0][-1],'--hull-qualify')
+            self.assertEqual(run.call_args_list[1].args[0][-1],'--hull-shell')
             for call in run.call_args_list:
                 self.assertNotIn(CREDENTIAL,call.args[1])
                 self.assertNotIn(name('MAINTENANCE'),call.args[1])
             self.assertTrue(any('not release-measured' in str(call) for call in output.call_args_list))
-        for result in ('version-only\n','SANDBOX_QUALIFICATION_OK\n'):
+        for result in ('version-only\n','HULL_QUALIFICATION_OK\n'):
             with patch.object(setup,'run',return_value=result) as run, self.assertRaises(common.SetupError):
                 setup.smoke(value,release)
             self.assertEqual(run.call_count,1)
@@ -2322,7 +2455,7 @@ printf 'APP_TTY=%s ARGS=%s\\n' "$terminal" "$*"
                 run.call_args = None
                 worktree = value | {'worktree': True}
                 setup.authenticate(worktree, release)
-                self.assertEqual(run.call_args.args[0], ['bash', release / PROFILE.wrapper, '--container-git-worktree'])
+                self.assertEqual(run.call_args.args[0], ['bash', release / PROFILE.wrapper, '--hull-git-worktree'])
 
     def test_existing_shared_openspec_permissions_are_preserved(self):
         config = self.home / CONFIG_HOME
@@ -2485,7 +2618,7 @@ exec python3 -c 'import os,signal; print(os.getpid(),flush=True); signal.pause()
         output = self.base / 'guard-output'
         output.mkdir(mode=0o700)
         cidfile = output / ('.setup-guard.' + 'f' * 32)
-        env = self.env | {name('MAINTENANCE'): '1', 'SANDBOX_GUARD_SETUP_CIDFILE': str(cidfile)}
+        env = self.env | {name('MAINTENANCE'): '1', 'HULL_GUARD_SETUP_CIDFILE': str(cidfile)}
         result = subprocess.run(['bash', str(ROOT / 'network/build-guard.sh'), str(output)],
                                 env=env, capture_output=True, text=True, timeout=10)
         self.assertNotEqual(result.returncode, 0)
@@ -2496,7 +2629,7 @@ exec python3 -c 'import os,signal; print(os.getpid(),flush=True); signal.pause()
         self.assertEqual([c['args'][-1] for c in calls if c['args'][0] == 'rm'], ['d' * 64])
 
     def test_host_sandbox_defaults_and_writable_mounts(self):
-        host_root = self.base / 'host-sandboxes'
+        host_root = self.base / 'host-hull'
         host_root.mkdir(mode=0o700)
         env = self.env | {'WRAPPER_HOST_SANDBOX_DIR': str(host_root)}
         self.assertEqual(common.default_config_dir(env), host_root / PROFILE.name / 'config')
@@ -2511,7 +2644,7 @@ exec python3 -c 'import os,signal; print(os.getpid(),flush=True); signal.pause()
         self.assertEqual(isolated_mounts, [self.workspace.resolve(), isolated_state.resolve()])
 
     def test_protect_mounts_host_sandbox_isolation_allowlist(self):
-        host_root = self.base / 'host-sandboxes'
+        host_root = self.base / 'host-hull'
         host_root.mkdir(mode=0o700)
         value = self.value | {'network': 'offline', 'auth': 'none', 'state_dir': '',
                               'config_dir': str(host_root / PROFILE.name / 'config')}
@@ -2551,17 +2684,17 @@ exec python3 -c 'import os,signal; print(os.getpid(),flush=True); signal.pause()
                 )
         # Case-insensitive /mnt/<drive>/... overlap comparison for Windows drvfs roots.
         self.assertTrue(common.allowed_host_sandbox_mount(
-            f'/mnt/C/Users/me/.config/sandboxes/{PROFILE.name}/config',
-            '/mnt/c/Users/me/.config/sandboxes', is_shared_dir=False))
+            f'/mnt/C/Users/me/.config/hull/{PROFILE.name}/config',
+            '/mnt/c/Users/me/.config/hull', is_shared_dir=False))
         self.assertFalse(common.allowed_host_sandbox_mount(
-            '/mnt/C/Users/me/.config/sandboxes/other/config',
-            '/mnt/c/Users/me/.config/sandboxes', is_shared_dir=False))
+            '/mnt/C/Users/me/.config/hull/other/config',
+            '/mnt/c/Users/me/.config/hull', is_shared_dir=False))
         self.assertFalse(common.allowed_host_sandbox_mount(
-            '/mnt/C/Users/me/.config/sandboxes/shared/Mirrors',
-            '/mnt/c/Users/me/.config/sandboxes', is_shared_dir=True))
+            '/mnt/C/Users/me/.config/hull/shared/Mirrors',
+            '/mnt/c/Users/me/.config/hull', is_shared_dir=True))
 
     def test_host_verified_drvfs_privacy_admission_and_fail_closed(self):
-        host_root = self.base / 'drvfs-sandboxes'
+        host_root = self.base / 'drvfs-hull'
         host_root.mkdir(mode=0o777)
         host_root.chmod(0o777)
         cfg = host_root / PROFILE.name / 'config'
@@ -2731,14 +2864,14 @@ exec python3 -c 'import os,signal; print(os.getpid(),flush=True); signal.pause()
         ask.assert_called_once()
         restore.assert_called_once()
         self.assertTrue(any('go' in ' '.join(map(str, c.args)) for c in printed.call_args_list))
-        # 3) Operator declines on Windows entry -> prints <name>.ps1 --container-toolchain restore and does not run restore.
+        # 3) Operator declines on Windows entry -> prints <name>.ps1 --hull-toolchain restore and does not run restore.
         with patch.dict(os.environ, env | {'WRAPPER_WINDOWS_SETUP': '1'}, clear=True), \
                 patch.object(setup, 'yes', return_value=False), \
                 patch.object(setup, 'run_toolchain_restore', side_effect=AssertionError('unexpected restore')), \
                 patch('builtins.print') as printed:
             setup.offer_toolchain_restore(self.value, release)
         output = '\n'.join(' '.join(map(str, c.args)) for c in printed.call_args_list)
-        self.assertIn(PROFILE.name + '.ps1 --container-toolchain restore', output)
+        self.assertIn(PROFILE.name + '.ps1 --hull-toolchain restore', output)
         # 4) Failure or KeyboardInterrupt during restore never raises or rolls back setup.
         for outcome in (subprocess.CompletedProcess([], 1), KeyboardInterrupt()):
             with self.subTest(outcome=type(outcome).__name__), \
@@ -2748,9 +2881,9 @@ exec python3 -c 'import os,signal; print(os.getpid(),flush=True); signal.pause()
                     patch('builtins.print') as printed:
                 setup.offer_toolchain_restore(self.value, release)
             output = '\n'.join(' '.join(map(str, c.args)) for c in printed.call_args_list)
-            self.assertIn('--container-toolchain restore', output)
+            self.assertIn('--hull-toolchain restore', output)
         # 5) Already installed in guest library -> no prompt.
-        lib = self.home / '.local/share/sandbox-toolchains'
+        lib = self.home / '.local/share/hull-toolchains'
         (lib / 'go').mkdir(mode=0o700, parents=True)
         (lib / 'go' / 'toolchain.json').write_text(json.dumps({'name': 'go', 'version': '1.23'}))
         with patch.dict(os.environ, env, clear=True), \

@@ -1,5 +1,25 @@
 # Validation record
 
+## Adoption of `hull-ref-1` (2026-12-05)
+
+Adopted `sandbox-ref-58` through `hull-ref-1`, commit `e4a84058fdcea5df4059d3fb49b1bbb5c6efb9dd`, and renamed the wrapper to `hull-cobalt` (workspace change `rename-to-hull`). The propagation tool updated the changed shared files and moved the manifest to `hull-ref-1` with the `hull-core` sibling. The in-image entrypoint is now `/usr/local/bin/hull-cobalt-entrypoint`. The README and six guides match the tag's rendered output with the new profile, which declares the Google Antigravity harness.
+
+The checks ran in a Claude Code session on Linux aarch64 with independent Haiku subagents and private workspace scratch storage. Every report was checked against its log. The Rocky Linux 9 container and the runner attempts shared the session's Podman engine; the runner attempts stopped at their image preflight. The adoption checklist used map SHA-256 `85139f0882425b96bd06d0f75f257ac9a3650d982489aaa0488e06d7f8a61857`.
+
+| Check | Result |
+| --- | --- |
+| `python3 -m unittest tests.test_reference_copy tests.test_alignment tests.test_agent_profile tests.test_wrapper tests.test_setup_wrapper tests.test_image_pins` on the host (npm absent from `PATH`) | 88 tests: 15 failures and 1 error. The 15 `RestrictedTests` cases stop at `status=ineligible` because the session has no same-host Unix launch service. The mirror questionnaire case gets `EPERM` for an `AF_UNIX` socket. |
+| Same modules on `main` (`7c0174b`, exported, `SANDBOX_` test variables) | 85 tests, the same 15 failures and 1 error, and 2 skips (no siblings beside the export). The adoption adds no failure. |
+| `tests.test_wrapper` and `tests.test_setup_wrapper` on Rocky Linux 9.8 (offline, named non-root user, private `/work`) | 28 tests: the same 15 platform failures. The mirror questionnaire case fails because this wrapper's fake engine reports `amd64` on the aarch64 host (the fixture predates the native-architecture fix that `hull-quartz` carries); on the host the case stops earlier at the socket. Every other setup case passed. |
+| `python3 -I ../hull-core/tools/legacy-names.py .` | Before archiving, it reported only main specs, which this change's deltas rename. After the sync it passed (exit 0). |
+| `python3 -I ../hull-core/tools/render_docs.py --target . --tag hull-ref-1 --check`, `bash -n`, `git diff --check`, `openspec validate adopt-hull-ref-1 --strict`, `openspec validate --specs` | Passed. |
+| `bash tests/run-runtime.sh` modes `--setup-runtime`, `--qualification`, `--wrapper`, default and `--network` | Unavailable (1): each stopped at its preflight (`Build the image first`) because `localhost/hull-cobalt:latest` is absent. The Rocky Linux container shared the engine with the slate and quartz checks. |
+
+### Follow-up after closure
+
+- On WSL or the native Linux host, from `hull-core`: `bash tools/adoption-run.sh ../hull-cobalt sandbox-ref-58 hull-ref-1`: pending.
+- On Apple Silicon, the Darwin dispatch checklist of `docs/macos.md` and a first `--hull-setup`: pending.
+- On Windows PowerShell 5.1, `tools/windows-validate.ps1` from `hull-core` and a first `--hull-install`: pending.
 ## Adoption of `sandbox-ref-58` (2026-12-05)
 
 Adopted `sandbox-container` tag `sandbox-ref-58` at

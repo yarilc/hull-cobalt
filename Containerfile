@@ -12,7 +12,7 @@ ARG AGY_URL_ARM64=https://storage.googleapis.com/antigravity-public/antigravity-
 ARG AGY_SHA512_ARM64=c2fac818b3c1bb224079df03a714ccba99728b6a3a41d86d247ab2feb8582a43840c5032f1c2b75e72667623d5503e7ffda2712c4f37b6ee19f99c3fcfb25bae
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    HOME=/antigravity-home \
+    HOME=/hull-home \
     EDITOR=nano \
     VISUAL=nano \
     AGY_CLI_DISABLE_AUTO_UPDATE=true
@@ -39,8 +39,8 @@ RUN --mount=type=secret,id=build-ca,required=false \
     && printf '\nunset historylog\n' >> /etc/nanorc \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /root/.npm \
-    && mkdir -p /antigravity-home /workspace \
-    && chmod 1777 /antigravity-home
+    && mkdir -p /hull-home /workspace \
+    && chmod 1777 /hull-home
 
 # Install the recorded official artifact for this architecture after verifying
 # its SHA-512. Explicit wrapper rebuilds disable the build cache. The download
@@ -65,15 +65,15 @@ RUN --mount=type=secret,id=build-ca,required=false \
     && file /usr/local/bin/agy \
     && openspec --version
 
-COPY container-entrypoint.sh /usr/local/bin/antigravity-entrypoint
+COPY container-entrypoint.sh /usr/local/bin/hull-cobalt-entrypoint
 # The loopback relay and its multiplex module run inside restricted sessions; the
 # guard itself is never part of the image.
-COPY network/relay.py network/mux.py network/revisions.py /opt/sandbox-egress/
-RUN chmod 755 /usr/local/bin/antigravity-entrypoint \
-    && chmod 644 /opt/sandbox-egress/relay.py /opt/sandbox-egress/mux.py
+COPY network/relay.py network/mux.py network/revisions.py /opt/hull-egress/
+RUN chmod 755 /usr/local/bin/hull-cobalt-entrypoint \
+    && chmod 644 /opt/hull-egress/relay.py /opt/hull-egress/mux.py
 
 # /workspace is created in the package step above: a WORKDIR missing from every
 # layer is created and chowned by the engine at each container start, which
 # fails for large domain UIDs under --userns=keep-id.
 WORKDIR /workspace
-ENTRYPOINT ["/usr/local/bin/antigravity-entrypoint"]
+ENTRYPOINT ["/usr/local/bin/hull-cobalt-entrypoint"]
