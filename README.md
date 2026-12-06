@@ -96,7 +96,7 @@ Restricted modes never fall back to `unrestricted` automatically.
 | `account` | interactive sign-in inside the session | `oauth2.googleapis.com`, `cloudcode-pa.googleapis.com`, `daily-cloudcode-pa.googleapis.com`, `www.googleapis.com`, `aicode.googleapis.com`, `www.gstatic.com`, `play.googleapis.com` |
 | `gemini` | export `GEMINI_API_KEY` (Windows: `$env:GEMINI_API_KEY`) | `generativelanguage.googleapis.com` |
 
-> **Provider mode limit (residual exfiltration):** destination and TLS SNI binding cannot distinguish your credentials from attacker-supplied ones, so any allowed host listed above can receive workspace data sent with a foreign API key or account. Neither this disclosure nor reducing allowed hosts removes that channel; only `offline` mode starts without any external channel.
+Remote inference sends prompts and selected context to the configured provider. Offline and mirror modes cannot reach a hosted model. See the [network contract](docs/network-contract.md#remote-inference-and-data-confidentiality).
 
 ## Antigravity Notes
 
@@ -320,4 +320,4 @@ The launch service must be a same-host Unix endpoint such as `unix:///run/user/1
 
 **Contracts & maintainers:** [Setup reference](docs/setup.md) · [Network contract](docs/network-contract.md) · [Validation record](docs/validation.md)
 
-Shared components and user guides adopted from `hull-core` `hull-ref-1`.
+Shared components and user guides adopted from `hull-core` `hull-ref-2`.

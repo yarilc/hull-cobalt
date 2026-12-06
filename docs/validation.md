@@ -1,5 +1,11 @@
 # Validation record
 
+## Provider setup guidance (hull-ref-2)
+
+The wrapper adopts reference commit `ec1c785eb454e9fe041475868368a9ccf3d6ccc6`. The reference copy, alignment and agent profile modules ran 50 tests with one skip and zero failures. The generated documentation, legacy-name scan and diff checks passed. The Rocky Linux PTY setup run against the updated shared inputs recorded 14 passed and one mirror refresh case stopped at the synthetic engine platform check on aarch64.
+
+The adoption checklist selected setup runtime, qualification, wrapper, default runtime and network. All five stopped before discovery because the required runtime image was unavailable. Runtime verification on a prepared host remains pending.
+
 ## OpenSpec 2.3.0 image pin (2026-12-06)
 
 Change: `openspec/changes/pin-openspec-2-3-0/`. Selects the newest stable npm

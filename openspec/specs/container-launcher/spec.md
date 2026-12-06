@@ -28,7 +28,7 @@ Allow users to run Antigravity CLI through a local wrapper with a predictable li
 #### Scenario: Help describes the network contract
 - **WHEN** wrapper help is requested
 - **THEN** it names `HULL_COBALT_NETWORK` with its three values and the provider default, `HULL_COBALT_MAINTENANCE`, the profile, policy, runtime-directory, egress-image, configuration-directory and CA variables, and `--hull-qualify`
-- **AND** it states the residual exfiltration limit of provider mode with the hosts of each base profile, and that the container has no keyring
+- **AND** it explains remote inference through the hosts of each base profile, and that the container has no keyring
 
 ### Requirement: Rootless lifecycle and identity
 The wrapper SHALL use rootless Podman with the caller's UID/GID, remove the container on termination, and use distinct workspace-based names. It SHALL preserve the exit code and allow process interruption.

@@ -2,7 +2,7 @@
 
 The durable contract is [container-setup](../openspec/specs/container-setup/spec.md).
 The shared setup code (`setup/`) comes from `hull-core` at tag
-`hull-ref-1`. Antigravity values come from `agent/profile.json`. The archived change
+`hull-ref-2`. Antigravity values come from `agent/profile.json`. The archived change
 `openspec/changes/archive/<date>-add-container-setup/` retains the design, tasks
 and delta specifications.
 
@@ -49,8 +49,7 @@ Setup checks the selected bundle before it prepares images.
 
 Basic setup makes the other choices for you:
 
-- **Network:** `provider`, Antigravity's default. On first use in an
-  installation it asks for the provider acknowledgement described below.
+- **Network:** `provider`, Antigravity's default for remote inference.
 - **Authentication:** a saved `gemini` method is kept; otherwise `account`,
   which selects the protected `google-account` profile. `gemini` selects
   `gemini-api`. Setup never asks for a key, password or token.
@@ -193,19 +192,9 @@ Host/authority, shared-service routing and provider forwarding remain opaque;
 this does not guarantee exclusive access to your provider account. Allowed
 services can still receive session data.
 
-Selecting provider mode prints a residual-exfiltration notice listing the hosts
-of each method (`account: oauth2.googleapis.com, cloudcode-pa.googleapis.com,
-daily-cloudcode-pa.googleapis.com, www.googleapis.com, aicode.googleapis.com,
-www.gstatic.com, play.googleapis.com`; `gemini:
-generativelanguage.googleapis.com`) and asks `Acknowledge that allowed
-provider hosts can receive data sent with foreign credentials? (yes/no)`.
-Destination binding cannot tell your credentials from attacker-supplied ones,
-so a prompt-injected agent can send workspace data to an allowed host with a
-foreign Gemini API key or Google account. Answering `no` returns to the
-network-mode question in advanced setup and stops basic setup before any
-preparation; no other mode is chosen for you. Only offline mode removes
-this channel; see
-[Residual exfiltration](network-contract.md#residual-exfiltration-to-allowed-services).
+The setup plan names the provider profile used for remote inference.
+For the destinations allowed by each profile, see the README. Scripts that drive
+the setup prompts should omit the former provider acknowledgement answer.
 
 When you select mirror mode in advanced setup, setup asks you to acknowledge
 that approved upstreams can observe the requested paths and timing. Declining
@@ -213,15 +202,8 @@ returns to the network choice before preparation. Mirror mode needs a private
 egress runtime directory and skips provider policy and authentication
 questions. Provider mode can use active mirror profiles alongside CONNECT.
 
-Setup asks for each acknowledgement once per installation. After an explicit
-yes it records the mode in `<installation>/network-acknowledgements.json`, a
-private file in the protected installation root, outside the releases. Both
-setup commands read the record and skip the notice for a recorded mode, also
-after a failed refresh, a cancelled run or a rollback. Provider and mirror are
-recorded independently: accepting one does not cover the other. A saved
-provider or mirror preference without the record does not count as acceptance,
-so an installation from an earlier release asks once more. The record is setup
-state only; launches neither read it nor gain authority from it.
+Both setup commands reuse the first mirror acknowledgement in the protected
+installation. Approved dependency upstreams can observe request paths and timing.
 
 The candidate image and protected release must both implement
 `tls-clienthello-sni-v2`; missing/old enforcement identity fails readiness before
@@ -305,7 +287,7 @@ verifies reuse after a real 305-second pause without authentication. Rollback
 uses the retained last-working release and its normal qualification checks;
 the previous receiver still has the five-minute inactivity defect.
 
-`hull-ref-1` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
+`hull-ref-2` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
 Refresh the images and guard together using the new checkout's setup and let
 setup renew qualification before activation.
 
@@ -749,8 +731,8 @@ The `container-setup` requirement coverage is:
 | Workflow questionnaire with explicit defaults | Default/retry/conflict advanced PTY checks and saved-choice rerun; basic rerun over saved unrestricted preferences and over a saved `gemini` method |
 | Setup without a launch service offers only unrestricted networking | Probe order and user-manager unit tests; confirmed, declined and saved-offline advanced questionnaires; real-wrapper PTY run with a failing `systemctl`; basic refusal without a verified service, prompt or mutation |
 | Optional authority requires deliberate selection | Questionnaire, separate service confirmation and saved worktree and TTY checks; basic `HULL_COBALT_YOLO` plan |
-| Provider residual exfiltration acknowledgement | Independent, shared and protected record unit tests; basic first-use notice and reuse after an injected refresh failure; real setup record across a failed candidate and a rerun |
-| Mirror upstream visibility acknowledgement | Advanced PTY decline, recorded acceptance, rerun without the notice and provider notice still required |
+| Provider setup summary | The setup plan names the effective provider profile. |
+| Mirror upstream visibility acknowledgement | Advanced PTY decline, recorded acceptance, rerun without the notice and provider setup without an extra question |
 | Saved delegation preferences are migrated | Old schema migration and managed-launch refusal tests |
 | Installed host prerequisites only | Missing command, unsupported context/platform and strict failed/malformed engine-response tests |
 | User-scoped Podman service preparation | Synthetic accepted/declined/unavailable systemd and exact-endpoint tests; basic endpoint selection without socket activation; real existing-service reuse |
