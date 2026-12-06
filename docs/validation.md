@@ -18,8 +18,25 @@ The checks ran in a Claude Code session on Linux aarch64 with independent Haiku 
 ### Follow-up after closure
 
 - On WSL or the native Linux host, from `hull-core`: `bash tools/adoption-run.sh ../hull-cobalt sandbox-ref-58 hull-ref-1`: pending.
-- On Apple Silicon, the Darwin dispatch checklist of `docs/macos.md` and a first `--hull-setup`: pending.
+- On Apple Silicon, a first `--hull-setup` and a session: passed on 2026-12-06 (see the live session below). The rest of the host-side checklist of `docs/macos.md` is pending: refusal while `podman-machine-default` runs, machine auto-stop after the last session, abrupt-kill recovery, the sizing replacement prompt, host CA trust, and `offline` and `mirror` qualification.
+- The `gemini-api` profile with a real key: pending.
 - On Windows PowerShell 5.1, `tools/windows-validate.ps1` from `hull-core` and a first `--hull-install`: pending.
+
+### Live session after closure (2026-12-06T00:46Z, live verification report written by the Antigravity session itself)
+
+The session ran on the dedicated `hull` Podman Machine (Fedora 45, kernel `7.2.11-300.fc45.aarch64`, rootless `libkrun`) on Apple Silicon, created by the first `--hull-setup` after the rename. Up to three wrapper sessions shared it at once.
+
+| Check | Result |
+| --- | --- |
+| Verdict | PASS for session bring-up, naming and namespace compliance, isolation, provider egress (`google-account`) and the private session engine (`rocky9-systemd`). |
+| Machine and container | `hull` machine with 4 CPUs, about 7.7 GiB and 100 GiB of disk. Session `sandboxes-2` (`fdb8931b258a`) on Debian 12 arm64, `uid=501`, SELinux `container_t`. |
+| Names and paths | `HOME=/hull-home`, `/hull-home/.gemini` (virtiofs, 0700), `HULL_COBALT_CONFIG_DIR`, the `HULL_COBALT_YOLO` bypass (`agy --dangerously-skip-permissions`), `/usr/local/bin/hull-cobalt-entrypoint` (byte-identical to `container-entrypoint.sh`), `/opt/hull-egress`, `/run/hull-egress`, `/tmp/hull-runtime` and `/var/lib/hull-engine`. None of the pre-rename paths exists. |
+| Egress | The readiness line matched the policy revision, guard digest, `mux=2`, `tls-clienthello-sni-v2` and `native-aarch64-v1`. Provider traffic went through `127.0.0.1:18080`. The network namespace had only `lo`. |
+| Isolation and budgets | All capability sets 0, `NoNewPrivs` 1, two seccomp filters, Landlock ABI 10. `AF_UNIX` and `AF_NETLINK` sockets were refused. Only `/hull-home`, `/tmp`, the state mount and the workspace were writable. The cgroup budgets were 1024 processes, 6 GiB and 4 CPUs. |
+| Private engine and toolchain | Podman 6.2.0 on `127.0.0.1:2375` with `rocky9-systemd` 1.0.0 read-only. The offline smoke reached Rocky Linux 9.8 with systemd 252 and left no container behind. |
+| macOS share markers | Three concurrent `.hull-macos-share-<token>` markers. One was removed cleanly when its session exited while the machine stayed up for the other two. |
+| Static checks | `legacy-names.py` passed in all 14 repositories, the rendered docs of the five wrappers matched, and the six parity rows were byte-identical. |
+
 ## Adoption of `sandbox-ref-58` (2026-12-05)
 
 Adopted `sandbox-container` tag `sandbox-ref-58` at
