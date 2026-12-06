@@ -128,9 +128,7 @@ class SetupWrapperTests(unittest.TestCase):
         value = self.value | changes
         result = [('Protected native installation directory', value['installation']),
                   ('Network mode', value['network'])]
-        if value['network'] == 'provider':
-            result += [('Acknowledge that allowed provider hosts', 'yes')]
-        elif value['network'] == 'mirror':
+        if value['network'] == 'mirror':
             result += [('Acknowledge that approved mirror upstreams', 'yes')]
         if value['network'] in ('provider', 'unrestricted') and PROFILE.auth:
             result += [('Authentication method', value['auth'])]
@@ -215,17 +213,18 @@ class SetupWrapperTests(unittest.TestCase):
         return pty_run([sys.executable, '-I', '-c', HARNESS, str(ROOT), json.dumps(request)],
                        self.env, self.workspace, answers)
 
-    def test_basic_pty_reuses_acknowledgement_after_failed_refresh(self):
+    def test_basic_pty_never_acknowledges_provider_after_failed_refresh(self):
         # The saved release is unrestricted; basic setup still selects Antigravity's provider defaults.
         release = self.release()
         record = Path(self.value['installation']) / 'network-acknowledgements.json'
         for first in (True, False):
             with self.subTest(first=first):
-                answers = ([(self.PROVIDER_NOTICE, 'yes')] if first else []) + self.BASIC_QUESTIONS
+                answers = self.BASIC_QUESTIONS
                 code, output = self.basic_run(release, answers)
                 self.assertEqual(code, 19, output)
-                self.assertEqual(self.PROVIDER_NOTICE in output, first, output)
-                for line in ('network: provider', 'auth: account', 'protected profile: google-account',
+                self.assertNotIn(self.PROVIDER_NOTICE, output)
+                self.assertIn('Remote inference uses the google-account provider profile.', output)
+                for line in ('network: provider', 'auth: account', 'Remote inference uses the google-account provider profile.',
                              'yolo: True', 'config_dir: ' + str(self.home / CONFIG_HOME),
                              'memory_limit: 6g', 'cpu_limit: 4', 'pids_limit: 1024', 'trust_ca: False',
                              'Injected refresh failure after selecting a candidate'):
@@ -237,7 +236,7 @@ class SetupWrapperTests(unittest.TestCase):
                                'Private native egress runtime directory', 'instead of reusing valid artifacts',
                                'Apply this installation and authorize', 'sign-in now?'):
                     self.assertNotIn(prompt, output)
-                self.assertEqual(json.loads(record.read_text()), ['provider'])
+                self.assertFalse(record.exists())
                 self.assertEqual((release.parent.parent / 'current').resolve(), release)
                 self.assertEqual(list(release.parent.iterdir()), [release])
 
@@ -254,9 +253,9 @@ class SetupWrapperTests(unittest.TestCase):
     def test_basic_rerun_keeps_saved_gemini_method(self):
         self.value['auth'] = 'gemini'
         release = self.release()
-        code, output = self.basic_run(release, [(self.PROVIDER_NOTICE, 'yes')] + self.BASIC_QUESTIONS)
+        code, output = self.basic_run(release, self.BASIC_QUESTIONS)
         self.assertEqual(code, 19, output)
-        for line in ('network: provider', 'auth: gemini', 'protected profile: gemini-api'):
+        for line in ('network: provider', 'auth: gemini', 'Remote inference uses the gemini-api provider profile.'):
             self.assertIn(line, output)
         self.assertNotIn('Authentication method', output)
 
@@ -283,9 +282,9 @@ class SetupWrapperTests(unittest.TestCase):
         request = {'op': 'basic', 'ca_bundle': str(bundle)}
 
         code, output = pty_run(command + [json.dumps(request)], env, project,
-                               [(self.PROVIDER_NOTICE, 'yes'), *questions])
+                               questions)
         self.assertEqual(code, 0, output)
-        for line in ('Loaded portable wrapper preferences', 'protected profile: gemini-api',
+        for line in ('Loaded portable wrapper preferences', 'Remote inference uses the gemini-api provider profile.',
                      'Host CA trust (from Podman Machine setup): enabled.',
                      'enforced agent budgets: cpu, memory, pids', 'Sandbox: ready'):
             self.assertIn(line, output)
@@ -307,7 +306,7 @@ class SetupWrapperTests(unittest.TestCase):
         self.assertNotIn('ca_bundle', json.loads(saved))
         releases = set(current.parent.iterdir())
         record = installation / 'network-acknowledgements.json'
-        self.assertEqual(json.loads(record.read_text()), ['provider'])
+        self.assertFalse(record.exists())
 
         changed_budgets = [('Agent memory limit', '7g'), ('Agent CPU limit', '1'), ('Agent process limit', '256')]
         code, output = pty_run(command + [json.dumps(request | {'fail_smoke': True})],
@@ -465,12 +464,12 @@ class SetupWrapperTests(unittest.TestCase):
         self.assertFalse((installation / 'current').exists())
         self.assertFalse((installation / 'releases').exists())
 
-        # The mirror acceptance does not cover provider.
+        # Provider selection proceeds to authentication without changing the mirror record.
         code, output = pty_run(command, env, self.workspace, answers[:1] + [
-            ('Network mode', 'provider'), ('Acknowledge that allowed provider hosts', 'no'), ('Network mode', PTY_EOF),
+            ('Network mode', 'provider'), ('Authentication method', PTY_EOF),
         ])
         self.assertEqual(code, 130, output)
-        self.assertIn('Provider mode not acknowledged; choose the network mode again.', output)
+        self.assertNotIn('Acknowledge that allowed provider hosts', output)
         self.assertEqual(json.loads(record.read_text()), ['mirror'])
 
         # A later mirror run skips the recorded notice and reaches the plan without authentication.

@@ -138,9 +138,7 @@ class SetupRuntime(unittest.TestCase):
 
     def answers(self, mode, ca=False, method='gemini', state='isolated', signin=()):
         answers = [('Protected native installation directory', str(self.root)), ('Network mode', mode)]
-        if mode == 'provider' and mode not in self.acknowledged():
-            answers += [('Acknowledge that allowed provider hosts', 'yes')]
-        elif mode == 'mirror' and mode not in self.acknowledged():
+        if mode == 'mirror' and mode not in self.acknowledged():
             answers += [('Acknowledge that approved mirror upstreams', 'yes')]
         if mode in ('provider', 'unrestricted'):
             answers += [('Authentication method', method)]
@@ -231,9 +229,9 @@ class SetupRuntime(unittest.TestCase):
         self.assertIn('Sandbox: ready', output)
         self.assertIn('Authentication: pending', output)
         self.assertIn('Sandbox qualification: locally-qualified', output)
-        self.assertIn('Acknowledge that allowed provider hosts', output)
-        self.assertEqual(self.acknowledged(), {'provider'})
-        self.assertEqual(json.loads((self.root / 'network-acknowledgements.json').read_text()), ['provider'])
+        self.assertNotIn('Acknowledge that allowed provider hosts', output)
+        self.assertEqual(self.acknowledged(), set())
+        self.assertFalse((self.root / 'network-acknowledgements.json').exists())
         release = (self.root / 'current').resolve()
         reports = list((release / 'qualification').glob('*.json'))
         self.assertEqual(len(reports), 1)
@@ -279,9 +277,9 @@ class SetupRuntime(unittest.TestCase):
         self.assertEqual((self.root / 'current').resolve(), release)
         self.assertEqual(report.read_bytes(), original_report)
         self.assertEqual(set(self.root.joinpath('releases').iterdir()), old_candidates)
-        # The recorded acknowledgement survives the failed candidate and is not asked again.
+        # Provider selection does not create an acknowledgement, including after a failed candidate.
         self.assertNotIn('Acknowledge that allowed provider hosts', output)
-        self.assertEqual(self.acknowledged(), {'provider'})
+        self.assertEqual(self.acknowledged(), set())
         self.proxy_selection.write_text(current_proxy)
         for line in output.splitlines():
             if 'Prepared runtime image tag: ' in line:
@@ -378,7 +376,7 @@ class SetupRuntime(unittest.TestCase):
                      'www.googleapis.com', 'aicode.googleapis.com', 'www.gstatic.com', 'play.googleapis.com',
                      'generativelanguage.googleapis.com'):
             self.assertIn(host, output)
-        self.assertIn('Acknowledge that allowed provider hosts', output)
+        self.assertNotIn('Acknowledge that allowed provider hosts', output)
         self.assertIn('maintenance', output)
         self.assertIn('Sandbox: ready', output)
         self.assertIn('Authentication: pending', output)

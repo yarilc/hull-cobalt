@@ -368,32 +368,13 @@ Setup SHALL install the agent profile and its provider policy file together with
 - **WHEN** setup prepares an Antigravity installation
 - **THEN** it also installs `container-entrypoint.sh`, which the profile declares in `install.files`, and qualification binds it as installed code
 
-### Requirement: Provider residual exfiltration acknowledgement
-When provider mode is selected and the protected installation records no provider acknowledgement, setup SHALL show a residual-exfiltration notice before authentication questions. The notice SHALL state that the allowed hosts of the selected profile can receive workspace data sent with attacker-supplied credentials. Setup SHALL require an explicit yes, record the acceptance and reuse it in both setup commands. Declining SHALL NOT select another mode on the operator's behalf.
+### Requirement: Provider setup summary
+When setup selects provider networking, both workflows SHALL name the effective protected profile in the setup plan without asking for or recording a provider acknowledgement.
 
-#### Scenario: Operator acknowledges the notice
-- **WHEN** either workflow selects provider mode without a recorded provider acknowledgement and the operator acknowledges the notice
-- **THEN** setup records the acceptance as protected setup state, distinct from launch authority, and continues
-- **AND** the setup plan and saved launch preferences are otherwise unchanged
-
-#### Scenario: Recorded acknowledgement
-- **WHEN** either workflow selects provider mode and either command recorded a provider acknowledgement in the same installation
-- **THEN** setup shows neither the notice nor the question
-- **AND** the acknowledgement stays recorded after a failed refresh, a cancelled run or a release rollback
-
-#### Scenario: Operator declines the notice
-- **WHEN** the operator declines the provider acknowledgement
-- **THEN** advanced setup asks for the network mode again with no mode silently substituted, and basic setup stops before installation preparation
-- **AND** setup records no acceptance and no installation, image or state mutation has occurred
-
-#### Scenario: Rerun or non-provider mode
-- **WHEN** setup reruns with a saved provider selection and no recorded provider acknowledgement, or offline or unrestricted mode is selected
-- **THEN** the saved preference does not imply acceptance, so a provider selection asks for the acknowledgement
-- **AND** offline and unrestricted selections do not show the provider notice
-
-#### Scenario: Mirror acceptance does not cover provider
-- **WHEN** the installation records only the mirror acknowledgement and setup selects provider mode
-- **THEN** setup shows the provider notice and requires an explicit yes
+#### Scenario: New installation or refresh
+- **WHEN** setup selects a default, explicit or saved provider profile
+- **THEN** the operator sees the profile used for remote inference during normal plan review
+- **AND** setup proceeds without a separate provider consent question
 
 ### Requirement: Setup collects agent resource budgets and session lifetime
 Both workflows SHALL validate the budget answers using the launcher's rules and reprompt after an invalid answer. Advanced setup SHALL also ask for session lifetime and offer any saved budget and lifetime values. Basic setup SHALL use the normal lifetime default for the installation without asking. The plan SHALL show all four effective settings.
@@ -574,21 +555,19 @@ After setup prepares the runtime image of a new release, it SHALL rerun the chec
 - **THEN** setup runs no toolchain check
 
 ### Requirement: Mirror upstream visibility acknowledgement
-Setup SHALL disclose that approved mirror upstreams can observe allowed request paths and timing. Selecting mirror mode without a recorded mirror acknowledgement SHALL require an explicit acknowledgement before resource preparation. Setup SHALL record the mirror acceptance independently of provider and reuse it in both setup commands.
+On first use of mirror mode both workflows SHALL explain upstream visibility of request paths and timing and require explicit acceptance. They SHALL share the protected record across reruns and release changes, including records that also contain a legacy provider entry.
 
-#### Scenario: Operator acknowledges the mirror notice
-- **WHEN** the operator selects mirror mode without a recorded mirror acknowledgement and acknowledges the notice
-- **THEN** setup records the mirror acceptance independently of provider and continues preparing the mirror workflow
+#### Scenario: First use or legacy provider-only record
+- **WHEN** mirror mode is selected without a stored mirror acceptance
+- **THEN** setup asks the mirror question and records acceptance only after an explicit yes
 
-#### Scenario: Operator declines the mirror notice
-- **WHEN** the operator selects mirror mode and declines the acknowledgement
-- **THEN** setup offers the network choices again before mutating any installation, image or state resources
-- **AND** it records no mirror acceptance
+#### Scenario: Operator declines
+- **WHEN** the operator declines the first mirror acknowledgement
+- **THEN** basic setup stops before preparation and advanced setup returns to network selection
 
-#### Scenario: Recorded mirror acknowledgement
-- **WHEN** a later run of either setup command selects mirror mode in the same installation
-- **THEN** setup shows neither the mirror notice nor its question
-- **AND** a recorded provider acknowledgement alone does not cover mirror
+#### Scenario: Existing mirror record
+- **WHEN** either workflow already recorded mirror acceptance
+- **THEN** setup skips the mirror question
 
 ### Requirement: Self-contained image build contexts
 Every image build context shipped by a release SHALL admit through its `.containerignore` allowlist every source file copied by its `Containerfile`, and every Python module copied into the proxy or runtime image SHALL have its local module imports present in that image. Setup SHALL include `network/.containerignore` in the proxy image reuse inputs so build-context filter changes trigger a rebuild.
@@ -656,7 +635,7 @@ Basic setup SHALL ask for the agent memory, CPU and process limits with respecti
 
 #### Scenario: Basic setup skips advanced questions
 - **WHEN** the user runs basic setup with a usable service
-- **THEN** the only guest questions are the basic questionnaire (excluding the already-answered host CA question when provided by macOS or Windows pre-setup) and any outstanding acknowledgement for the selected network mode
+- **THEN** the only guest questions are the basic questionnaire (excluding the already-answered host CA question when provided by macOS or Windows pre-setup) and the first-use acknowledgement when mirror mode is selected
 - **AND** authentication uses the existing credentials or prints pending instructions without asking to log in
 
 ### Requirement: Portable host wrapper preferences for machine recovery
