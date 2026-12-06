@@ -32,6 +32,10 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- Pin OpenSpec 2.3.0 in the image (`agy` remains at 1.5.3 because the live
+  manifest 1.5.25 is below the 72-hour soak threshold). Use
+  `openspec init --scope project` inside shared-state sessions because
+  OpenSpec 2.1+ defaults to `~/.agents/skills/` under the ephemeral home.
 - Pin OpenSpec 2.0.0 in the image. This release generates skills in
   `.agents/skills/` and removes the generated `/opsx:*` command files.
 - Shared files now come from `hull-amber` tag `hull-ref-10`: a failed

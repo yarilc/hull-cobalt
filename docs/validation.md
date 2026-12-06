@@ -1,5 +1,103 @@
 # Validation record
 
+## OpenSpec 2.3.0 image pin (2026-12-06)
+
+Change: `openspec/changes/pin-openspec-2-3-0/`. Selects the newest stable npm
+release of `@fission-ai/openspec` at least 72 hours old at the 2026-12-06 check
+(verified at `2026-12-06T03:27:16Z` and rechecked at `2026-12-06T09:10:15Z`;
+72-hour cutoff `2026-12-03T09:10Z`):
+
+- `@fission-ai/openspec@2.3.0`: published `2026-12-02T23:50:10.174Z` (~81.3 h
+  old at `09:10Z`).
+- **`agy` remains pinned at `1.5.3`:** both official auto-updater manifests
+  (`https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json`
+  and `linux_arm64.json`) expose only the live release **`1.5.25`**
+  (`1.5.25-4542227695927296`), whose tarball `Last-Modified` header is
+  `Sat, 05 Dec 2026 02:05:37 GMT` (~31.1 h old at `09:10Z`, below the 72-hour
+  window). `1.5.23`–`1.5.25` also have community-reported
+  `VALIDATION_REQUIRED` / `SUBSCRIPTION_REQUIRED` authentication loops. Both
+  pinned `1.5.3-6604829099950080` tarballs (`linux-x64` and `linux-arm`) remain
+  available on GCS (`Last-Modified: Sat, 07 Nov 2026`). `agent/policies/default.json`
+  (`tested.cli` = `1.5.3`, revision `antigravity-2026-11-11-v2`) and
+  `openspec/specs/network-egress/spec.md` are unchanged (`skip_specs: true`).
+
+The base image digest is unchanged:
+`docker.io/library/node:22-bookworm-slim@sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da`
+(Node.js `v22.23.4`, satisfying OpenSpec's `>= 22.20.0` requirement, and Python
+`3.11.2`). No shared launcher file, `agent/launcher.sh`,
+`container-entrypoint.sh`, policy file, or rendered doc changed.
+
+| Image | Image ID | Reported `agy` | Reported OpenSpec |
+| --- | --- | --- | --- |
+| Baseline (`localhost/hull-cobalt:latest` in fresh session engine) | Absent (no local `:latest` to tag `:previous`; host images untouched) | — (pinned `1.5.3`) | — (pinned `2.0.0`) |
+| Updated (`linux/arm64`) | `93cc2c6b1e2f68935deeaf3c01af6e89ac26c6354e59e69dba5c9d7501f68bcd` | `1.5.3` | `2.3.0` |
+
+Environment: Apple Silicon `hull` Podman Machine (Fedora 45, `aarch64`),
+unrestricted session calling rootless Podman `6.2.0` (`netavark`, `cgroupfs`
+inside the session engine). Because caller UID is `501` while
+`/run/user/1000/podman/podman.sock` inside the engine is owned by UID `1000`,
+`./hull-cobalt.sh --hull-build` (`HULL_COBALT_NETWORK=unrestricted
+HULL_COBALT_MAINTENANCE=1`) and real-engine suites ran with `--userns=keep-id
+--user 1000:1000`, disposable native Podman volumes, and a private `0700` tmpfs.
+The wrapper build verified `/tmp/agy/agy.tar.gz: OK` (`sha512sum --check --strict`,
+`BuildID[md5/uuid]=eb2a8e76b33a169194bf1e92f13dbf4b`) and recorded
+`build-inputs-hash`
+`683718ce4df8b604c1d4a5ec03f4334c1fe70dafdee0507c115b59652213a9e2`. Both Debian
+`URIs:` use `https://`, and neither `/tmp/apt-bootstrap-ca.pem` nor `/tmp/agy`
+remains. Support images reused cached layers:
+`localhost/hull-cobalt-guard-toolchain:development` (`17def7afeae7...`) and
+`localhost/hull-cobalt-egress:local` (`c6cadce3fdd5...`).
+
+### Offline OpenSpec 2.3.0 round trip
+
+Inside `localhost/hull-cobalt:latest` (`--network=none --read-only --cap-drop=all
+--security-opt=no-new-privileges`), `agy --version` and
+`/usr/local/bin/hull-cobalt-entrypoint --version` both reported `1.5.3`,
+`openspec --version` reported `2.3.0`, and `openspec init --scope project --tools
+none`, `openspec new change roundtrip-check` (with `skip_specs: true`),
+`openspec validate --all --strict --json`, and `openspec list --json` all passed
+offline without creating `/hull-home/.agents`.
+
+### Upstream behavior note
+
+- **OpenSpec `2.1+` default global scope:** `openspec init` defaults to
+  `~/.agents/skills/`, which sits on the ephemeral `/hull-home` tmpfs in
+  shared-state mode (only `.gemini` persists). Inside `hull-cobalt` sessions,
+  pass `--scope project` to `openspec init` and decline global migration during
+  `openspec update`. OpenSpec `2.1.1+` bundles skills inside the npm package for
+  offline installation; `2.2.0` adds the `/openspec` router; `2.3.0` adds opt-in
+  Lifecycle Actions.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| Baseline `tests.test_image_pins` (unchanged tree) | 10 passed in 0.082 s. |
+| Updated `tests.test_image_pins` | 10 passed in 0.082 s (all mutation tests rejected, including `policy_divergence` against unchanged `1.5.3`). |
+| Post-change host unit shard (15 modules, private `0700` scratch) | 216 ran: 207 passed, 17 failure entries across 9 methods (the 15 baseline `RestrictedTests` + `test_mirror_questionnaire_requires_acknowledgement_and_skips_authentication` + `test_trusted_paths_and_immutable_snapshot`, all preexisting `amd64`-fixture-on-`arm64` findings matching `hull-ref-1`). |
+| Real-engine `test_network_runtime.py` (`uid 1000:1000`) | **8 passed, 0 failed** in 304.8 s (including `agy --version` == `1.5.3` under the production guard in both state modes, `test_actual_agy_tool_with_synthetic_gemini_api`, and `test_agy_tui_starts_and_quits_under_the_guard`). |
+| Real-engine `test_qualification.py` (`uid 1000:1000`) | **54 passed, 0 failed** in 88.0 s. |
+| Real-engine `test_runtime.py` (`ANTIGRAVITY_RUNTIME_TESTS=1`, `ANTIGRAVITY_TEST_STATE_ROOT`, `uid 1000:1000`) | 21 ran: **20 passed** (including `test_account_session_has_no_bus_and_uses_file_tokens` and `test_image_smoke`), 1 skipped (`SessionEngineTests`: no nested `hull-cobalt-engine:latest`), 1 failed (`test_tools_without_capabilities`: `bwrap: Can't mount proc on /newroot/proc: Operation not permitted` inside the nested session engine). |
+| Real-engine `test_setup_runtime.py` (`uid 1000:1000`) | 5 ran: 2 passed (`test_shared_state_choice_launches_with_host_gemini`, `test_unrestricted_fresh_setup_and_shell`), 3 failed (`provider` cases stopped at expected nested-engine limitation: `the qualification container engine did not answer as a rootless engine`). |
+| Real-engine `test_guard.py` (`HULL_GUARD_TESTS=1`, `uid 1000:1000`) | 26 ran: 23 passed, 1 skipped (`--guard-idle`), 2 preexisting environment/arch failures (`AF_VSOCK` `EPERM` in unguarded control; x86_64 syscall 41 returning `EFAULT` on `aarch64`). |
+| `legacy-names.py`, `bash -n`, `git diff --check`, `openspec validate pin-openspec-2-3-0 --strict` | Passed (exit 0). |
+| `bash ../hull-core/tools/shellcheck.sh .` | 1 preexisting warning in untouched `launcher/core.sh:1381` (`SC2154`); 0 new findings. |
+
+### Operator smoke test (2026-12-06)
+
+The operator refreshed `hull-cobalt` on the Apple Silicon host and resumed this
+session on the rebuilt image in restricted `provider` mode
+(`HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:18080`,
+`CONTAINER_HOST=tcp://127.0.0.1:2375`). In-session verification confirmed
+`agy --version` = `1.5.3`, `openspec --version` = `2.3.0`, and `node --version`
+= `v22.23.4`.
+
+### Follow-up
+
+- Run `hull-cobalt --hull-setup` (or `--hull-qualify`) on any remaining hosts after pulling `main`.
+- On native Linux/WSL `x86_64`, rerun `--setup-runtime`, `--guard`, and `test_tools_without_capabilities` outside a nested session engine.
+- Track updating `agy` beyond `1.5.3` in a dedicated change once an official manifest clears the 72-hour rule and passes an operator authenticated check (requires a `network-egress` spec delta).
+
 ## Adoption of `hull-ref-1` (2026-12-05)
 
 Adopted `sandbox-ref-58` through `hull-ref-1`, commit `e4a84058fdcea5df4059d3fb49b1bbb5c6efb9dd`, and renamed the wrapper to `hull-cobalt` (workspace change `rename-to-hull`). The propagation tool updated the changed shared files and moved the manifest to `hull-ref-1` with the `hull-core` sibling. The in-image entrypoint is now `/usr/local/bin/hull-cobalt-entrypoint`. The README and six guides match the tag's rendered output with the new profile, which declares the Google Antigravity harness.
