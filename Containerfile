@@ -35,7 +35,8 @@ RUN --mount=type=secret,id=build-ca,required=false \
         libgcc-s1 libstdc++6 nano openssl patch podman \
         procps python3 ripgrep sed tar unzip util-linux xz-utils zip \
     && rm -f /tmp/apt-bootstrap-ca.pem \
-    && npm install --global --omit=dev "@fission-ai/openspec@${OPENSPEC_VERSION}" \
+    && if [ -s /run/secrets/build-ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/build-ca; fi \
+    && npm install --global --omit=dev --ignore-scripts "@fission-ai/openspec@${OPENSPEC_VERSION}" \
     && printf '\nunset historylog\n' >> /etc/nanorc \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /root/.npm \
@@ -55,7 +56,7 @@ RUN --mount=type=secret,id=build-ca,required=false \
     && mkdir /tmp/agy \
     && cat /etc/ssl/certs/ca-certificates.crt > /tmp/agy/ca.pem \
     && if [ -s /run/secrets/build-ca ]; then cat /run/secrets/build-ca >> /tmp/agy/ca.pem; fi \
-    && curl --fail --show-error --silent --location --cacert /tmp/agy/ca.pem "$agy_url" -o /tmp/agy/agy.tar.gz \
+    && curl --fail --show-error --silent --location --proto-redir '=https' --cacert /tmp/agy/ca.pem "$agy_url" -o /tmp/agy/agy.tar.gz \
     && printf '%s  /tmp/agy/agy.tar.gz\n' "$agy_sha512" | sha512sum --check --strict - \
     && tar -xzf /tmp/agy/agy.tar.gz -C /tmp/agy antigravity \
     && install -m 0755 /tmp/agy/antigravity /usr/local/bin/agy \
@@ -63,14 +64,16 @@ RUN --mount=type=secret,id=build-ca,required=false \
     && agy_reported=$(agy --version) \
     && case "$agy_reported" in "$AGY_VERSION"|"$AGY_VERSION "*) ;; *) echo "agy reports $agy_reported, expected $AGY_VERSION" >&2; exit 1 ;; esac \
     && file /usr/local/bin/agy \
-    && openspec --version
+    && openspec --version \
+    && rm -rf /hull-home \
+    && mkdir -m 1777 /hull-home
 
 COPY container-entrypoint.sh /usr/local/bin/hull-cobalt-entrypoint
 # The loopback relay and its multiplex module run inside restricted sessions; the
 # guard itself is never part of the image.
 COPY network/relay.py network/mux.py network/revisions.py /opt/hull-egress/
 RUN chmod 755 /usr/local/bin/hull-cobalt-entrypoint \
-    && chmod 644 /opt/hull-egress/relay.py /opt/hull-egress/mux.py
+    && chmod 644 /opt/hull-egress/relay.py /opt/hull-egress/mux.py /opt/hull-egress/revisions.py
 
 # /workspace is created in the package step above: a WORKDIR missing from every
 # layer is created and chowned by the engine at each container start, which
