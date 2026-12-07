@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "revision": "antigravity-2026-11-11-v2",
-  "source_date": "2026-11-11",
+  "revision": "antigravity-2026-12-07-v1",
+  "source_date": "2026-12-07",
   "sources": [
     "https://antigravity.google/docs/cli/reference",
     "https://developers.google.com/identity/protocols/oauth2"
   ],
   "tested": {
-    "cli": "1.5.3 (static inventory, logging proxy, TLS fixture 2026-11-10; operator account denial logs 2026-11-11)",
+    "cli": "1.5.25 (static inventory 2026-12-07; hosts unchanged from 1.5.3 operator verification)",
     "node": "22 (image base; agy is a native Go binary)",
-    "authentication": "partial: account sign-in and model selection 2026-11-11; model requests, refresh, Gemini key unverified"
+    "authentication": "partial: 1.5.25 live account session verified 2026-12-07; Gemini API key unverified"
   },
   "profiles": {
     "google-account": {"authentication": "account", "disable_optional_traffic": true,

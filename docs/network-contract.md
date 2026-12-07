@@ -52,7 +52,7 @@ Intentional differences are limited to per-agent files:
 | `hull-cobalt.sh` | The shared thin entry dispatches macOS to the Podman Machine launcher and Linux to the shared core |
 | `agent/launcher.sh` | Antigravity profile values for the core; `HULL_COBALT_YOLO` → `--dangerously-skip-permissions`; restricted application `/usr/local/bin/hull-cobalt-entrypoint` (`native.exec`); executable `/tmp` and home (`native.exec_tmp`); fixed `AGY_CLI_DISABLE_AUTO_UPDATE=true`, reserved for the forwarding list; no D-Bus session; `GEMINI_API_KEY` only with `gemini-api`; `container-entrypoint.sh` as installed file and build input |
 | `container-entrypoint.sh` | Help and version shortcut, scoped `SSH_CONNECTION` marker for the remote URL/code sign-in, `exec agy`; no keyring |
-| `Containerfile`, `.containerignore` | `agy` 1.5.3 from the pinned release artifact, no keyring packages, and copies of `network/relay.py`, `network/mux.py` and `network/revisions.py` |
+| `Containerfile`, `.containerignore` | `agy` 1.5.25 from the pinned release artifact, no keyring packages, and copies of `network/relay.py`, `network/mux.py` and `network/revisions.py` |
 | `tests/test_wrapper.py` (Antigravity's agent part), `test_setup_wrapper.py`, `test_runtime.py`, `test_network_runtime.py`, `network_tls_fixture.py`, `test_setup_runtime.py`, `run-runtime.sh`, `test_image_pins.py`, `image-smoke.sh`, `test_reference_copy.py` | Antigravity names, synthetic Gemini `streamGenerateContent` fixture, Google host inventories |
 
 As in the reference, an unset or empty state variable selects shared state.
@@ -122,8 +122,8 @@ and qualification through setup when adopting this release.
 
 | Profile | Destinations | Credential | Status |
 | --- | --- | --- | --- |
-| `google-account` | `oauth2.googleapis.com:443`, `cloudcode-pa.googleapis.com:443`, `daily-cloudcode-pa.googleapis.com:443`, `www.googleapis.com:443`, `aicode.googleapis.com:443`, `www.gstatic.com:443`, `play.googleapis.com:443` | Account tokens in `antigravity-cli/antigravity-oauth-token` under the selected configuration directory | Static inventory of 1.5.3, plus the hosts denied in two operator sessions (2026-11-11); operator authenticated test passed on `antigravity-2026-11-11-v2` (2026-11-11) |
-| `gemini-api` | `generativelanguage.googleapis.com:443` | `GEMINI_API_KEY` | Measured on 1.5.3 with a logging proxy; real key unverified |
+| `google-account` | `oauth2.googleapis.com:443`, `cloudcode-pa.googleapis.com:443`, `daily-cloudcode-pa.googleapis.com:443`, `www.googleapis.com:443`, `aicode.googleapis.com:443`, `www.gstatic.com:443`, `play.googleapis.com:443` | Account tokens in `antigravity-cli/antigravity-oauth-token` under the selected configuration directory | Static inventory verified on 1.5.25 (2026-12-07, `antigravity-2026-12-07-v1`), hosts unchanged from 1.5.3 operator authenticated verification (`antigravity-2026-11-11-v2`, 2026-11-11) |
+| `gemini-api` | `generativelanguage.googleapis.com:443` | `GEMINI_API_KEY` | Static inventory verified on 1.5.25 (2026-12-07); previously measured on 1.5.3 with a logging proxy; real key unverified |
 
 The browser step of sign-in (`accounts.google.com`, redirect to
 `antigravity.google`) runs on the host and has no container rule.

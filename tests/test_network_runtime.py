@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import select
@@ -24,6 +25,7 @@ from guard_terminal_probe import terminal_skip_reason  # noqa: E402
 sys.path.insert(0, str(ROOT / 'setup'))
 import engine  # noqa: E402
 IMAGE = os.environ.get('HULL_COBALT_IMAGE', 'localhost/hull-cobalt:latest')
+AGY_VERSION = re.search(r'^ARG AGY_VERSION=(\S+)$', (ROOT / 'Containerfile').read_text(), re.M).group(1)
 ENGINE_IMAGE = os.environ.get('HULL_COBALT_ENGINE_IMAGE', 'localhost/hull-cobalt-engine:latest')
 GUARD_FILES = tuple('network/bin/' + name for name in (records.GUARD, records.GUARD + '.sha256'))
 
@@ -447,7 +449,7 @@ sys.exit(37)
             result = subprocess.run([str(self.wrapper), '--version'], cwd=self.project, env=values, input='',
                                     text=True, capture_output=True, timeout=60)
             self.assert_success(result)
-            self.assertEqual(result.stdout.strip(), '1.5.3')
+            self.assertEqual(result.stdout.strip(), AGY_VERSION)
             self.assertFalse(list(self.runtime.iterdir()))
 
     def test_actual_agy_tool_with_synthetic_gemini_api(self):

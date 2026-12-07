@@ -32,6 +32,9 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- Pin `agy` 1.5.25 (`1.5.25-4542227695927296`, verified Linux `amd64` and `arm64`
+  release archives and SHA-512 checksums) and bump `agent/policies/default.json`
+  revision to `antigravity-2026-12-07-v1` with unchanged egress destination sets.
 - Pin OpenSpec 2.3.0 in the image (`agy` remains at 1.5.3 because the live
   manifest 1.5.25 is below the 72-hour soak threshold). Use
   `openspec init --scope project` inside shared-state sessions because

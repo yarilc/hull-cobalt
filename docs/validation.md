@@ -1849,3 +1849,15 @@ The installed launcher core, setup and guard change, so installations rerun
 - **Base image:** updated `Containerfile` `FROM` from `docker.io/library/node:22-bookworm-slim@sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da` (Node.js 22.23.4) to `docker.io/library/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb` (Node.js 22.23.5, multi-arch `linux/amd64` + `linux/arm64`, created `2026-11-24`). `AGY_VERSION=1.5.3`, `OPENSPEC_VERSION=2.3.0`, and all shared `hull-core` files remain unchanged.
 - **Checks executed:** `python3 -B -m unittest tests.test_image_pins tests.test_alignment tests.test_reference_copy` — **36/36 OK** (0 skipped, 0 failures).
 - **Host build & runtime verification:** Operator rebuilt all Hull images on the host with the new base digest; active container runtime verified `node --version` = `v22.23.5` and `openspec --version` = `2.3.0`.
+
+
+## 2026-12-07 — Upgrade `agy` CLI to `1.5.25`
+
+- **Change:** `upgrade-agy-1-5-25`
+- **Artifacts pinned:** `AGY_VERSION=1.5.25` (`1.5.25-4542227695927296`), verified official Linux `amd64` and `arm64` archives and SHA-512 checksums from `manifests/linux_amd64.json` and `manifests/linux_arm64.json` (`antigravity --version` = `1.5.25`, archive member `['antigravity']`).
+- **Policy & static inventory:** updated `agent/policies/default.json` to `revision: "antigravity-2026-12-07-v1"`, `source_date: "2026-12-07"`, `tested.cli: "1.5.25 ..."`. Static binary comparison confirmed `AGY_CLI_DISABLE_AUTO_UPDATE` and all 7 `google-account` + `generativelanguage.googleapis.com` (`gemini-api`) endpoints remain unchanged; newly visible Google Workspace/Cloud API strings remain excluded.
+- **Tests & docs:** updated `tests/test_network_runtime.py` to parse `AGY_VERSION` from `Containerfile`, updated `docs/network-contract.md` and `CHANGELOG.md`.
+- **Checks executed:**
+  - `python3 -B -m unittest tests.test_image_pins tests.test_network_policy tests.test_agent_profile tests.test_alignment tests.test_reference_copy` — **78 tests, 0 failures, 0 errors** (76 passed, 2 skipped for native protected ancestors).
+  - `python3 -B -m py_compile tests/test_network_runtime.py`, `git grep "1\.5\.3" tests/` (0 matches), `../hull-core/tools/render_docs.py --target . --tag hull-ref-5 --check`, `git diff --check`, `openspec validate upgrade-agy-1-5-25 --strict` — **all PASS**.
+- **Host build & live smoke test:** Operator rebuilt `localhost/hull-cobalt:latest` on the host and launched a live authenticated session; in-container runtime verified `agy --version` = `1.5.25`, `node --version` = `v22.23.5`, and `openspec --version` = `2.3.0`.
