@@ -66,8 +66,8 @@ podman run --rm --interactive --userns=keep-id --user "$(id -u):$(id -g)" \
     --volume "$root:$root:$project_mode" --volume "$native_root:$native_root:rw" \
     --volume "$host_socket:/run/podman/podman.sock:rw" --workdir "$root" \
     --env CONTAINER_HOST=unix:///run/podman/podman.sock \
-    --env ANTIGRAVITY_RUNTIME_TESTS=1 --env HULL_RUNTIME_TESTS=1 \
-    --env "ANTIGRAVITY_TEST_STATE_ROOT=$native_root" \
+    --env HULL_RUNTIME_TESTS=1 --env HULL_RUNTIME_TESTS=1 \
+    --env "HULL_TEST_STATE_ROOT=$native_root" \
     --env "HULL_TEST_STATE_ROOT=$native_root" "${guard_environment[@]}" \
     --env "HULL_COBALT_IMAGE=$image" --env HOME=/tmp \
     --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777 \

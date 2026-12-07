@@ -1,5 +1,23 @@
 # Validation record
 
+## Adoption of `hull-ref-3`: 2026-12-07
+
+Copied from `hull-core` tag `hull-ref-3` (commit `d86e0c6`): `launcher/core.sh`, `launcher/macos/entry.py`, `launcher/macos/guest.py`, `launcher/windows/core.ps1`, `network/agent_profile.py`, `network/guard.c`, `network/policy.py`, `network/relay.py`, `setup/common.py`, `setup/setup.py`, `setup/toolchains.py`, `tests/test_agent_profile.py`, `tests/test_alignment.py`, `tests/test_launcher.py`, `tests/test_macos_launcher.py`, `tests/test_network_policy.py`, `tests/test_setup.py`, `tests/test_toolchains.py`, `tests/windows/shim_tests.ps1`.
+The `tests/test_reference_copy.py` manifest moved to the tag (checklist map `tools/test-areas.json` SHA-256 `85139f0882425b96bd06d0f75f257ac9a3650d982489aaa0488e06d7f8a61857`).
+
+| Check | Result |
+| --- | --- |
+| `python3 -B -m unittest tests.test_reference_copy tests.test_alignment tests.test_agent_profile` | Passed: 51 tests (50 passed, 1 skipped, 0 failed). |
+| `python3 -I ../hull-core/tools/legacy-names.py .` | Passed (0 findings after renaming `ANTIGRAVITY_RUNTIME_TESTS`/`ANTIGRAVITY_TEST_STATE_ROOT` to `HULL_*`). |
+| `git diff --check` | Passed. |
+| `bash tests/run-runtime.sh` (`--setup-runtime`, `--qualification`, `--wrapper`, default, `--network`) | Unavailable in the session: `localhost/hull-cobalt:latest` and `localhost/hull-cobalt-guard-toolchain:development` are absent in the sandbox engine. |
+
+Follow-up after closure:
+
+- on WSL or the native Linux host, from `hull-core`: `bash tools/adoption-run.sh /Volumes/SSD1/Workspace/sandboxes/hull-cobalt hull-ref-2 hull-ref-3`: pending
+- verify setup and launch on Apple Silicon with rootless `libkrun` using the `docs/macos.md` checklist: pending
+- on a Windows host, from `hull-core`: `.\tools\windows-validate.ps1 -Checkout <the Windows checkout>`, on Windows PowerShell 5.1: pending
+
 ## Provider setup guidance (hull-ref-2)
 
 The wrapper adopts reference commit `ec1c785eb454e9fe041475868368a9ccf3d6ccc6`. The reference copy, alignment and agent profile modules ran 50 tests with one skip and zero failures. The generated documentation, legacy-name scan and diff checks passed. The Rocky Linux PTY setup run against the updated shared inputs recorded 14 passed and one mirror refresh case stopped at the synthetic engine platform check on aarch64.

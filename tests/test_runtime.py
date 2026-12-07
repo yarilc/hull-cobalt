@@ -25,7 +25,7 @@ ENGINE_IMAGE = os.environ.get('HULL_COBALT_ENGINE_IMAGE', 'localhost/hull-cobalt
 # A small local image the library copies into its store (pinned, already in the engine).
 SAMPLE = os.environ.get('HULL_TEST_ENGINE_SAMPLE', 'docker.io/library/alpine@sha256:'
                         'c64c687cbea9300178b30c95835354e34c4e4febc4badfe27102879de0483b5e')
-ENABLED = os.environ.get('ANTIGRAVITY_RUNTIME_TESTS') == '1'
+ENABLED = os.environ.get('HULL_RUNTIME_TESTS') == '1'
 
 
 def engine_budgets(env):
@@ -97,18 +97,18 @@ def terminal_run(command, answers, timeout=40):
         os.close(master)
 
 
-@unittest.skipUnless(ENABLED, 'set ANTIGRAVITY_RUNTIME_TESTS=1 to use the local Podman service')
+@unittest.skipUnless(ENABLED, 'set HULL_RUNTIME_TESTS=1 to use the local Podman service')
 class RuntimeTests(unittest.TestCase):
     def setUp(self):
-        base = Path(os.environ.get('ANTIGRAVITY_TEST_STATE_ROOT', str(ROOT / '.test-state')))
+        base = Path(os.environ.get('HULL_TEST_STATE_ROOT', str(ROOT / '.test-state')))
         base.mkdir(exist_ok=True)
         self.base = Path(tempfile.mkdtemp(prefix='runtime-', dir=base))
         self.addCleanup(shutil.rmtree, self.base)
         self.project = self.base / (self.base.name + ' project with spaces')
         self.project.mkdir()
         self.state = self.base / 'home'
-        if os.environ.get('ANTIGRAVITY_TEST_STATE_ROOT'):
-            self.state = Path(tempfile.mkdtemp(prefix='state-', dir=os.environ['ANTIGRAVITY_TEST_STATE_ROOT']))
+        if os.environ.get('HULL_TEST_STATE_ROOT'):
+            self.state = Path(tempfile.mkdtemp(prefix='state-', dir=os.environ['HULL_TEST_STATE_ROOT']))
             self.addCleanup(shutil.rmtree, self.state)
         self.env = os.environ.copy()
         for key in list(self.env):
@@ -118,7 +118,7 @@ class RuntimeTests(unittest.TestCase):
         # runner's HOME=/tmp is world-writable, which the library refuses. It is
         # on native storage, outside the base, so neither the workspace nor a
         # worktree parent exposes it, and the host engine can mount it.
-        home_root = Path(os.environ.get('ANTIGRAVITY_TEST_STATE_ROOT', str(base)))
+        home_root = Path(os.environ.get('HULL_TEST_STATE_ROOT', str(base)))
         self.home = Path(tempfile.mkdtemp(prefix='home-', dir=home_root)).resolve()
         self.addCleanup(shutil.rmtree, self.home)
         # The engine must see the staged CA bundle at this same native path.
@@ -663,7 +663,7 @@ echo settings-ok
         self.assertIn('omitted', result.stdout)
 
 
-@unittest.skipUnless(ENABLED, 'set ANTIGRAVITY_RUNTIME_TESTS=1 for real rootless Podman checks')
+@unittest.skipUnless(ENABLED, 'set HULL_RUNTIME_TESTS=1 for real rootless Podman checks')
 class SessionEngineTests(unittest.TestCase):
     """The session container engine on a real rootless engine (session-container-engine)."""
 
@@ -678,7 +678,7 @@ class SessionEngineTests(unittest.TestCase):
     def setUp(self):
         # The default runtime mode mounts the checkout read-only: the workspace lives
         # in the runner's native volume, as for RuntimeTests.
-        workspace_root = Path(os.environ.get('ANTIGRAVITY_TEST_STATE_ROOT', str(ROOT / '.test-state')))
+        workspace_root = Path(os.environ.get('HULL_TEST_STATE_ROOT', str(ROOT / '.test-state')))
         workspace_root.mkdir(parents=True, exist_ok=True)
         self.base = Path(tempfile.mkdtemp(prefix='engine-', dir=workspace_root))
         self.addCleanup(shutil.rmtree, self.base, True)
