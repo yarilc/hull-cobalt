@@ -321,4 +321,4 @@ The launch service must be a same-host Unix endpoint such as `unix:///run/user/1
 
 **Contracts & maintainers:** [Setup reference](docs/setup.md) · [Network contract](docs/network-contract.md) · [Validation record](docs/validation.md)
 
-Shared components and user guides adopted from `hull-core` `hull-ref-10`.
+Shared components and user guides adopted from `hull-core` `hull-ref-11`.
