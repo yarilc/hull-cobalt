@@ -2,9 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## [1.0.0] - 2026-12-07
 
 ### Added
+
+- Product version file (`VERSION` at `1.0.0`) and `--hull-version` across Linux/WSL, macOS, and Windows.
+- Shared GitHub Actions CI (`ci.yml`) and release automation (`release.yml`) from `hull-core` tag `hull-ref-6`, with deterministic `.tar.gz`/`.zip` archives, `SHA256SUMS`, and build provenance attestations.
+- Updated base runtime image to `docker.io/library/node:22-bookworm-slim` (Node.js 22.23.5) with OpenSpec CLI `2.3.0`.
 
 - Guided setup (`add-container-setup`): `--hull-setup` prepares images,
   guard and a protected installation with a managed launcher at

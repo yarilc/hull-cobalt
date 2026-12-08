@@ -2,7 +2,7 @@
 
 The durable contract is [container-setup](../openspec/specs/container-setup/spec.md).
 The shared setup code (`setup/`) comes from `hull-core` at tag
-`hull-ref-5`. Antigravity values come from `agent/profile.json`. The archived change
+`hull-ref-6`. Antigravity values come from `agent/profile.json`. The archived change
 `openspec/changes/archive/<date>-add-container-setup/` retains the design, tasks
 and delta specifications.
 
@@ -287,7 +287,7 @@ verifies reuse after a real 305-second pause without authentication. Rollback
 uses the retained last-working release and its normal qualification checks;
 the previous receiver still has the five-minute inactivity defect.
 
-`hull-ref-5` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
+`hull-ref-6` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
 Refresh the images and guard together using the new checkout's setup and let
 setup renew qualification before activation.
 

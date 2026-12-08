@@ -1861,3 +1861,23 @@ The installed launcher core, setup and guard change, so installations rerun
   - `python3 -B -m unittest tests.test_image_pins tests.test_network_policy tests.test_agent_profile tests.test_alignment tests.test_reference_copy` — **78 tests, 0 failures, 0 errors** (76 passed, 2 skipped for native protected ancestors).
   - `python3 -B -m py_compile tests/test_network_runtime.py`, `git grep "1\.5\.3" tests/` (0 matches), `../hull-core/tools/render_docs.py --target . --tag hull-ref-5 --check`, `git diff --check`, `openspec validate upgrade-agy-1-5-25 --strict` — **all PASS**.
 - **Host build & live smoke test:** Operator rebuilt `localhost/hull-cobalt:latest` on the host and launched a live authenticated session; in-container runtime verified `agy --version` = `1.5.25`, `node --version` = `v22.23.5`, and `openspec --version` = `2.3.0`.
+
+## Adoption of `hull-ref-6`: 2026-12-08
+
+Copied from `hull-core` tag `hull-ref-6` (commit `77241a2`): `launcher/core.sh`, `launcher/macos/entry.py`, `launcher/windows/core.ps1`, `setup/common.py`, `tests/sandbox_profile.py`, `tests/test_alignment.py`, `tests/test_launcher.py`, `tests/test_macos_launcher.py`, `tests/test_setup.py`, `tests/windows/shim_tests.ps1`, `.github/scripts/package_release.py`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `tests/test_release_packaging.py`.
+Added `VERSION` (`1.0.0`), consolidated `CHANGELOG.md` (`[1.0.0]`), added `.github` to `CLOSED_DIRECTORIES` in `tests/test_reference_copy.py`, and synchronized `docs/network-contract.md` parity rows. The `tests/test_reference_copy.py` manifest moved to the tag.
+Checklist map: `tools/test-areas.json sha256 98170a496ecc4c568f3e1e2a5c36f96191a4026201c12871f3e9c4d0c5cad569`.
+
+| Check | Result |
+| --- | --- |
+| `HULL_TEST_TMPDIR=<private> PYTHONPATH=tests python3 -B -m unittest tests.test_reference_copy tests.test_alignment tests.test_agent_profile tests.test_image_pins tests.test_release_packaging` | Passed (65 ran, 1 skipped `test_protected_path_and_writable_overlap`) |
+| `python3 -I ../hull-core/tools/legacy-names.py .` | Passed |
+| `git diff --check` | Passed |
+| `bash ./hull-cobalt.sh --hull-version` | Passed (`hull-cobalt 1.0.0`) |
+| `python3 -I -B .github/scripts/package_release.py --tag v1.0.0` + `sha256sum -c SHA256SUMS` | Passed |
+| `bash tests/run-runtime.sh --setup-runtime`, `--qualification`, `--wrapper`, default, `--network` | Unavailable offline in session (no local runtime/toolchain images or network) |
+
+Follow-up after closure:
+- on WSL or the native Linux host, from `hull-core`: `bash tools/adoption-run.sh /Volumes/SSD1/Workspace/sandboxes/hull-cobalt hull-ref-5 hull-ref-6`: pending
+- copy the Darwin dispatch from the reference Bash entry into the wrapper Bash entry, then verify setup and launch on Apple Silicon with rootless `libkrun` using the `docs/macos.md` checklist: pending
+- on a Windows host, from `hull-core`: `.\tools\windows-validate.ps1 -Checkout <the Windows checkout>`, on Windows PowerShell 5.1: pending
