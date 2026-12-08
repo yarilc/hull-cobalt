@@ -32,7 +32,7 @@ LABEL_HASH = build_inputs_hash(ROOT, ('container-entrypoint.sh',))
 
 class WrapperTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix='antigravity-wrapper-',
+        self.tmp = tempfile.TemporaryDirectory(prefix='cobalt-',
                                                dir=os.environ.get('HULL_TEST_TMPDIR'))
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
