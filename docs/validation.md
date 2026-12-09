@@ -1898,3 +1898,33 @@ Follow-up after closure:
 - on WSL or the native Linux host, from `hull-core`: `bash tools/adoption-run.sh /Volumes/SSD1/Workspace/sandboxes/hull-cobalt hull-ref-5 hull-ref-6`: pending
 - copy the Darwin dispatch from the reference Bash entry into the wrapper Bash entry, then verify setup and launch on Apple Silicon with rootless `libkrun` using the `docs/macos.md` checklist: pending
 - on a Windows host, from `hull-core`: `.\tools\windows-validate.ps1 -Checkout <the Windows checkout>`, on Windows PowerShell 5.1: pending
+
+## Adoption of hull-ref-13 (2026-12-09)
+
+Copied from `hull-core` tag `hull-ref-13` (commit `48971b7`): `launcher/core.sh`, `launcher/macos/entry.py`, `launcher/windows/core.ps1`, `network/control.py`, `network/mirror.py`, `network/mirror_policy.py`, `network/proxy.py`, `network/qualification_records.py`, `network/session.py`, `setup/common.py`, `setup/launch.py`, `setup/mirrors.py`, `setup/toolchains.py`, `tests/fake_podman.py`, `tests/fixtures/agent/launcher.sh`, `tests/fixtures/agent/profile.json`, `tests/fixtures/shell-agent/launcher.sh`, `tests/fixtures/shell-agent/profile.json`, `tests/sandbox_profile.py`, `tests/test_alignment.py`, `tests/test_dependency_mirror.py`, `tests/test_launcher.py`, `tests/test_macos_launcher.py`, `tests/test_mirror_profiles.py`, `tests/test_network_policy.py`, `tests/test_release_packaging.py`, `tests/test_session.py`, `tests/test_setup.py`, `tests/test_tls_proxy.py`, `tests/test_toolchains.py`, `tests/windows/shim_tests.ps1`, `network/hull-fetch`, `setup/acl.py`, `setup/family-paths.json`, `setup/netlog.py`, `tests/fixtures/agent/help.txt`, `tests/fixtures/agent/help/acl.txt`, `tests/fixtures/agent/help/main.txt`, `tests/fixtures/agent/help/mirror.txt`, `tests/fixtures/agent/help/netlog.txt`, `tests/fixtures/agent/help/toolchain.txt`, `tests/fixtures/shell-agent/help.txt`, `tests/fixtures/shell-agent/help/acl.txt`, `tests/fixtures/shell-agent/help/main.txt`, `tests/fixtures/shell-agent/help/mirror.txt`, `tests/fixtures/shell-agent/help/netlog.txt`, `tests/fixtures/shell-agent/help/toolchain.txt`, `tests/test_acl.py`, `tests/test_netlog.py`. The `tests/test_reference_copy.py` manifest moved to the tag. Wrapper-owned changes moved the `agent_help` text verbatim to `agent/help.txt` and re-rendered `help/`, removed OpenSpec from `Containerfile` and its tests, and refreshed the hand-written family-paths literal-scan exclusion, the pinned-image rule in `AGENTS.md` and the help heading in `tests/test_setup_wrapper.py`. Checklist map: `tools/test-areas.json sha256 1eb6b04bd0d60a1f72a7dbbddc6e905662c040f3b5a92f2ec66002c7365dbbd4`. The local OpenSpec change was validated strictly, then archived as `openspec/changes/archive/2026-12-09-adopt-hull-ref-13`, which synchronized the seven applicable capability specs.
+
+Reference evidence: the `hull-core` validation record for `hull-ref-13` reports `tests/test_alignment.py` 30/30, `tests/test_render_docs.py` 14/14, `tests/test_propagate.py` 42/42 and passing `git diff --check`, render and legacy-name checks; it records the same absent-image and `localhost` registry reason for its runner modes. No shared-fixture failure was attributed to the release.
+
+| Check | Result |
+| --- | --- |
+| `HULL_TEST_TMPDIR=<private directory> python3 -m unittest tests.test_reference_copy tests.test_alignment tests.test_agent_profile` | Passed: 61 ran, 1 skipped (protected ancestor), 0 failures, 0 errors |
+| `python3 -I ../hull-core/tools/legacy-names.py .` | Passed (exit 0) |
+| `python3 -I ../hull-core/tools/render_docs.py --target . --tag hull-ref-13 --check` | Passed (exit 0) after re-rendering the guides and help from the tag |
+| `git diff --check` | Passed (exit 0) |
+| `bash -n hull-cobalt.sh container-entrypoint.sh agent/launcher.sh tests/run-runtime.sh tests/image-smoke.sh launcher/core.sh` | Passed (exit 0) |
+| `openspec validate adopt-hull-ref-13 --strict` | Passed (exit 0); archived as `2026-12-09-adopt-hull-ref-13` |
+| `openspec validate --specs --strict` | Pre-existing long-requirement warnings only: 1 passed, 15 failed (16 items), the same failing spec set as `main`; warnings fell from 38 to 37. No new finding from the delta merge. |
+| `python3 -m unittest tests.test_image_pins` | Passed: 10/10, including mutations that reintroduce OpenSpec, an npm package, untrusted transport and an unpinned base |
+| `HULL_TEST_TMPDIR=<private directory> python3 -m unittest tests.test_wrapper` | 13 ran, 15 subtest failures, 0 errors: all restricted-platform cases stop with `ineligible restricted platform` (no usable Landlock ABI/rootless engine here); the same failure set as `main` |
+| `HULL_TEST_TMPDIR=<private directory> python3 -m unittest tests.test_setup_wrapper` | 15 ran, 0 failures, 1 error: `test_mirror_questionnaire_requires_acknowledgement_and_skips_authentication` cannot create an `AF_UNIX` socket (`Operation not permitted`); identical to `main` |
+| `bash tests/run-runtime.sh --setup-runtime` | Unavailable: `localhost/hull-cobalt:latest` is absent and `podman pull localhost/hull-cobalt:latest` fails with `dial tcp [::1]:443: connect: connection refused`; not a change-caused failure |
+| `bash tests/run-runtime.sh --qualification` | Unavailable for the same absent-image and `localhost` pull reason |
+| `bash tests/run-runtime.sh --wrapper` | Unavailable for the same absent-image and `localhost` pull reason |
+| `bash tests/run-runtime.sh` | Unavailable for the same absent-image and `localhost` pull reason |
+| `bash tests/run-runtime.sh --network` | Unavailable for the same absent-image and `localhost` pull reason |
+
+Follow-up after closure:
+
+- on WSL or the native Linux host, from hull-core: bash tools/adoption-run.sh /Volumes/SSD1/Workspace/sandboxes/hull-cobalt hull-ref-12 hull-ref-13: pending
+- copy the Darwin dispatch from the reference Bash entry into the wrapper Bash entry, then verify setup and launch on Apple Silicon with rootless libkrun using the docs/macos.md checklist: pending
+- on a Windows host, from hull-core: .\tools\windows-validate.ps1 -Checkout <the Windows checkout>, on Windows PowerShell 5.1: pending

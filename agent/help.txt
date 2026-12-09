@@ -1,0 +1,11 @@
+  HULL_COBALT_YOLO        enable agy --dangerously-skip-permissions: 1, true or
+                          yes (case-insensitive; default: disabled; never
+                          applied in shell mode)
+  GEMINI_API_KEY          forwarded by name only to provider sessions using
+                          gemini-api, or to unrestricted sessions when
+                          HULL_COBALT_ENV_VARS lists it; requires
+                          modelProvider: gemini
+
+There is no D-Bus session or keyring in the container: agy keeps account
+tokens in files in its state directory, protected by Unix permissions only.
+Sign-in uses the remote URL and code flow with a host browser.

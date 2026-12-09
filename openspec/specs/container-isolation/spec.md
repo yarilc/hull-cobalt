@@ -204,14 +204,13 @@ No Podman API socket SHALL be mounted into an agy or shell session, in any netwo
 - **AND** a host path outside the session's mounts stays inaccessible, also through containers started by the engine
 
 ### Requirement: Sessions drop all capabilities and privilege gains
-
-Every agy and shell container SHALL drop all Linux capabilities and enable container-level no-new-privileges, in every network mode, with or without a session container engine and independently of `HULL_COBALT_YOLO`, in account and Gemini API-key modes. The wrapper SHALL NOT add a capability back or disable no-new-privileges to resolve an incompatibility. Such a limitation SHALL be documented.
+Every agy and shell container SHALL drop all Linux capabilities and enable container-level no-new-privileges, in every network mode, with or without a session container engine and independently of `HULL_COBALT_YOLO`, in account and Gemini API-key modes. The wrapper SHALL NOT add a capability back or disable no-new-privileges to resolve an incompatibility, including one affecting an optional tool from the toolchain library. Such a limitation SHALL be documented.
 
 #### Scenario: agy or shell session starts
 
 - **WHEN** an agy or shell session starts in any network mode, with or without a session container engine
 - **THEN** its container has zero inheritable, permitted, effective, bounding and ambient capabilities and no-new-privileges set
-- **AND** `agy --version`, Bash, Git and OpenSpec run with caller-owned persistence
+- **AND** `agy --version`, Bash and Git run with caller-owned persistence
 
 #### Scenario: Account tokens work without capabilities
 
@@ -228,6 +227,12 @@ Every agy and shell container SHALL drop all Linux capabilities and enable conta
 
 - **WHEN** a session runs Podman against its private engine
 - **THEN** the client works with zero capabilities and no-new-privileges in the session container
+
+#### Scenario: Incompatible optional tool is documented, not re-privileged
+
+- **WHEN** an optional tool from the toolchain library fails only because capabilities or privilege gains are unavailable
+- **THEN** the wrapper adds no capability and does not disable no-new-privileges
+- **AND** the limitation is recorded in the validation record
 
 ### Requirement: Launch inputs on SELinux hosts
 
@@ -270,3 +275,12 @@ Restricted launches SHALL mount verified, privately labeled copies of bound rele
 #### Scenario: Operator workspace
 - **WHEN** the operator's workspace has a label that confined containers cannot use
 - **THEN** the launch neither labels nor checks it, and the engine reports any denial
+
+### Requirement: Ephemeral home disables image copy-up
+When a session mounts an ephemeral home tmpfs in shared-state or read-only-state mode, the mount SHALL disable image copy-up (`notmpcopyup`) so the ephemeral home starts empty and never inherits files, caches, or root-owned directories from the image layer below nested state mounts.
+
+#### Scenario: Ephemeral home does not copy image-layer files
+
+- **WHEN** a session starts in shared-state or read-only-state mode with an ephemeral home tmpfs and a nested mount below `/hull-home` (such as `/hull-home/.config/<dir>`)
+- **THEN** the ephemeral home tmpfs is mounted with `notmpcopyup` and starts without image-layer content
+- **AND** the runtime creates intermediate mount-point directories traversable by the non-root caller so the nested mount remains accessible

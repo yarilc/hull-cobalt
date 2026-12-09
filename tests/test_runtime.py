@@ -469,7 +469,7 @@ if mechanism == 'rlimit':
     assert line.split()[2:4] == [str(pids), str(pids)], line
 print('EFFECTIVE_HARDENING_OK')
 CHECK
-git --version >/dev/null && openspec --version >/dev/null && agy --version >/dev/null
+git --version >/dev/null && ! command -v openspec >/dev/null && echo OPENSPEC_ABSENT && agy --version >/dev/null
 """
         cases = ((dict(), (6 << 30, 4 * 10**9, 1024)),
                  (dict(HULL_COBALT_MEMORY_LIMIT='1536m', HULL_COBALT_CPU_LIMIT='1.5',
@@ -480,6 +480,7 @@ git --version >/dev/null && openspec --version >/dev/null && agy --version >/dev
                                                  ','.join(delegated) or 'none', mechanism])) + '\n'
                 result = self.shell(arguments + script, **env)
                 self.assert_success(result)
+                self.assertIn('OPENSPEC_ABSENT', result.stdout)
                 self.assertIn('EFFECTIVE_HARDENING_OK', result.stdout)
                 for budget, controller in (('memory', 'memory'), ('CPU', 'cpu')):
                     notice = f'agent {budget} budget not enforced'
@@ -505,11 +506,12 @@ git --version >/dev/null && openspec --version >/dev/null && agy --version >/dev
 
     def test_tools_without_capabilities(self):
         script = """git init -q repo && git -C repo -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m x
-openspec --version >/dev/null
+! command -v openspec >/dev/null && echo OPENSPEC_ABSENT
 bwrap --ro-bind / / --dev /dev --proc /proc --unshare-all true && echo BWRAP_OK
 """
         result = self.shell(script)
         self.assert_success(result)
+        self.assertIn('OPENSPEC_ABSENT', result.stdout)
         self.assertIn('BWRAP_OK', result.stdout, result.stderr)
 
     def test_process_rlimit_counts_per_container(self):

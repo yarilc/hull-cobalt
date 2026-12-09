@@ -36,19 +36,6 @@ AGENT_UNSET_ENV=(DBUS_SESSION_BUS_ADDRESS)
 # The fixed setting is never forwarded from the host either.
 AGENT_RESERVED_ENV=(AGY_CLI_DISABLE_AUTO_UPDATE)
 
-agent_help() {
-    printf '  HULL_COBALT_YOLO        enable agy --dangerously-skip-permissions: 1, true or\n'
-    printf '                          yes (case-insensitive; default: disabled; never\n'
-    printf '                          applied in shell mode)\n'
-    printf '  GEMINI_API_KEY          forwarded by name only to provider sessions using\n'
-    printf '                          gemini-api, or to unrestricted sessions when\n'
-    printf '                          HULL_COBALT_ENV_VARS lists it; requires\n'
-    printf '                          modelProvider: gemini\n'
-    printf '\nThere is no D-Bus session or keyring in the container: agy keeps account\n'
-    printf 'tokens in files in its state directory, protected by Unix permissions only.\n'
-    printf 'Sign-in uses the remote URL and code flow with a host browser.\n'
-}
-
 agent_approval_bypass() {
     agent_bypass_args=(--dangerously-skip-permissions)
 }
