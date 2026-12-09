@@ -11,7 +11,10 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = ('@fission-ai/openspec',)
+PACKAGES = ()
+# OpenSpec comes from the operator toolchain library, never from the image.
+OPENSPEC = ('@fission-ai/openspec', 'OPENSPEC_VERSION', 'openspec --version', 'NODE_EXTRA_CA_CERTS')
+NANORC = "    && printf '\\nunset historylog\\n' >> /etc/nanorc \\\n"
 VERSION = re.compile(r'\d+\.\d+\.\d+')
 ARTIFACT = re.compile(r'https://storage\.googleapis\.com/antigravity-public/antigravity-cli/'
                       r'(\d+\.\d+\.\d+)-\d+/linux-[a-z0-9]+/cli_linux_[a-z0-9]+\.tar\.gz')
@@ -57,6 +60,9 @@ def violations(recipe):
     for package in PACKAGES:
         if package not in seen:
             found.append('required package is not installed with a pinned version: ' + package)
+    for name in OPENSPEC:
+        if name in recipe:
+            found.append('OpenSpec in the image: ' + name)
     instructions = '\n'.join(line for line in recipe.splitlines() if not line.lstrip().startswith('#'))
     if re.search(r'install\.sh|/manifests/', instructions):
         found.append('agy must not come from the latest-release installer or manifest')
@@ -172,6 +178,9 @@ class ImagePinTests(unittest.TestCase):
 
     def test_shipped_recipe_is_pinned(self):
         self.assertEqual(violations(self.recipe), [])
+        self.assertNotIn('OPENSPEC_VERSION', pins(self.recipe)[1])
+        for name in OPENSPEC:
+            self.assertNotIn(name, self.recipe)
 
     def test_agy_version_matches_the_tested_policy_version(self):
         policy = json.loads((ROOT / 'agent/policies/default.json').read_text())
@@ -182,13 +191,22 @@ class ImagePinTests(unittest.TestCase):
     def test_mutated_recipes_are_rejected(self):
         _, args, _ = pins(self.recipe)
         digest = re.search(r'@sha256:[a-f0-9]{64}', self.recipe)
+        def install(specifier):
+            return self.recipe.replace(NANORC, '    && npm install --global --omit=dev --ignore-scripts '
+                                       + specifier + ' \\\n' + NANORC, 1)
+
         cases = {
             'tag-only base': self.recipe.replace(digest[0], '') if digest else self.recipe,
-            'latest package': self.recipe.replace('"@fission-ai/openspec@${OPENSPEC_VERSION}"',
-                                                  '@fission-ai/openspec@latest'),
-            'unversioned package': self.recipe.replace('"@fission-ai/openspec@${OPENSPEC_VERSION}"',
-                                                       '@fission-ai/openspec'),
-            'version range': self.recipe.replace('ARG OPENSPEC_VERSION=2.3.0', 'ARG OPENSPEC_VERSION=^2.3.0'),
+            'pinned openspec': install('"@fission-ai/openspec@2.3.0"'),
+            'openspec version argument': self.recipe.replace(
+                '\n# Official agy release artifacts', '\nARG OPENSPEC_VERSION=2.3.0\n# Official agy release artifacts', 1),
+            'openspec build check': self.recipe.replace(
+                '    && file /usr/local/bin/agy \\\n',
+                '    && file /usr/local/bin/agy \\\n    && openspec --version \\\n', 1),
+            'openspec ca export': self.recipe.replace(
+                '    && rm -f /tmp/apt-bootstrap-ca.pem \\\n',
+                '    && rm -f /tmp/apt-bootstrap-ca.pem \\\n'
+                '    && if [ -s /run/secrets/build-ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/build-ca; fi \\\n', 1),
             'installer': self.recipe.replace('# Install the recorded official artifact',
                                              'RUN curl -fsSL https://antigravity.google/cli/install.sh | bash\n# Install the recorded official artifact'),
             'manifest url': self.recipe.replace(args['AGY_URL_AMD64'],
@@ -204,6 +222,8 @@ class ImagePinTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertNotEqual(recipe, self.recipe)
                 self.assertTrue(violations(recipe))
+        for name in ('pinned openspec', 'openspec version argument', 'openspec build check', 'openspec ca export'):
+            self.assertTrue(any('OpenSpec' in item for item in violations(cases[name])), name)
 
     def test_artifact_download_honors_the_optional_host_ca(self):
         self.assertEqual(artifact_violations(self.recipe), [])
@@ -237,7 +257,7 @@ class ImagePinTests(unittest.TestCase):
             'host verification disabled': self.recipe.replace(option, option + ' -o Acquire::https::Verify-Host=false', 1),
             'insecure repositories': self.recipe.replace(option, option + ' -o Acquire::AllowInsecureRepositories=true', 1),
             'rewrite after update': self.recipe.replace('    && ' + rewrite + ' \\\n', '').replace(
-                '    && npm install', '    && ' + rewrite + ' \\\n    && npm install', 1),
+                NANORC, '    && ' + rewrite + ' \\\n' + NANORC, 1),
             'literal http source': self.recipe.replace(rewrite, rewrite + ' && echo http://deb.debian.org/debian'),
             'fetch without bootstrap ca': self.recipe.replace(option + ' update', 'update', 1),
             'bootstrap ca kept': self.recipe.replace('    && rm -f ' + BOOTSTRAP_CA + ' \\\n', ''),

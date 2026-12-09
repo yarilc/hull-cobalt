@@ -72,7 +72,7 @@ A toolchain SHALL be described by a recipe with a name, a version, file sources,
 - **THEN** `add` installs it as a toolchain without a toolchain root, `PATH` entries or environment
 
 ### Requirement: Toolchain command on the host
-`--hull-toolchain` SHALL be used alone with `add <recipe.json>`, `list`, `remove <name>`, `verify [<name>]` or `restore [<name>]` on the host without starting an agent session. `add` SHALL treat its argument as a recipe file path, pull missing digest-pinned images, download archive URLs without maintenance consent, copy local images from the host engine, print each fetched or copied source, and never build an image. Changes SHALL be locked and atomic.
+`--hull-toolchain` SHALL be used alone with `add <recipe.json>`, `check <recipe.json>`, `list`, `remove <name>`, `verify [<name>]` or `restore [<name>]` on the host without starting a session. `add` SHALL pull digest-pinned images and download archive URLs without maintenance consent, never build an image, and print each fetched source. `check` SHALL validate offline without fetching. Changes SHALL be locked and atomic.
 
 #### Scenario: Pull without maintenance
 - **WHEN** `add` needs to pull a digest-pinned image and `HULL_COBALT_MAINTENANCE` is unset
@@ -101,6 +101,10 @@ A toolchain SHALL be described by a recipe with a name, a version, file sources,
 #### Scenario: List shows installed toolchains only
 - **WHEN** the operator runs `--hull-toolchain list`
 - **THEN** the output shows the library path and only installed toolchains (or states that no toolchains are installed), without querying the engine or listing bundled catalog entries
+
+#### Scenario: Check does not fetch
+- **WHEN** the operator runs `--hull-toolchain check <recipe.json>` with an unreachable source URL
+- **THEN** the command validates offline, reports every problem and exits non-zero without fetching
 
 ### Requirement: Verified against the runtime image
 
@@ -392,10 +396,10 @@ Documentation SHALL state that on Windows and macOS extracted toolchain binaries
 - **THEN** it states that extracted toolchains and their OCI image store live on native Linux storage inside the machine, while recipe snapshots persist under `%USERPROFILE%\.config\hull\shared\toolchains\` and can be restored after machine recreation with `--hull-toolchain restore` or the post-setup prompt
 
 ### Requirement: Recipes can name dependency mirror profiles
-Schema 2 recipes SHALL accept an optional bounded `registries` array of profile names, including for image-only toolchains. The library SHALL expose the names as optional index metadata, and `--hull-toolchain add` SHALL print declared `registries` and `notes` to the operator after installation. An absent declaration SHALL be treated as empty. A recipe SHALL have no authority to define an upstream or select the network mode.
+Schema 2 and schema 3 recipes SHALL accept an optional bounded `registries` array of profile names, including for image-only toolchains. The library SHALL expose the names as optional index metadata, and `--hull-toolchain add` SHALL print declared `registries` and `notes` to the operator after installation. An absent declaration SHALL be treated as empty. A recipe SHALL have no authority to define an upstream or select the network mode.
 
 #### Scenario: Valid declaration and legacy recipe
-- **WHEN** a schema 2 recipe names profiles or a recipe predates the field
+- **WHEN** a schema 2 or schema 3 recipe names profiles or a recipe predates the field
 - **THEN** the library installs it under the existing schema and offline check rules
 - **AND** the index and operator guidance show the optional names when declared
 
@@ -443,12 +447,16 @@ On engines with SELinux enabled, `--hull-toolchain add` SHALL give a newly creat
 - **THEN** `add` and `verify` query or change no SELinux labels and behave as before
 
 ### Requirement: Host-persisted toolchain recipes and restore
-When a host sandbox data directory is active, `--hull-toolchain add` SHALL atomically save a normalized schema-2 recipe JSON to `<host_root>/shared/toolchains/<name>.json` after publication, and `remove` SHALL delete it. `--hull-toolchain restore [<name>]` SHALL install missing saved recipes in topological dependency order through the verified `add` pipeline without modifying already-installed toolchains.
+When a host sandbox data directory is active, `--hull-toolchain add` SHALL atomically save a normalized recipe JSON, keeping its schema version and its `state` declaration, to `<host_root>/shared/toolchains/<name>.json` after publication, and `remove` SHALL delete it. `--hull-toolchain restore [<name>]` SHALL install missing saved recipes in topological dependency order through the verified `add` pipeline without modifying already-installed toolchains.
 
 #### Scenario: Recipe snapshot saved on add and removed on remove
 - **WHEN** the operator runs `--hull-toolchain add` through the macOS or Windows entry and installation succeeds
 - **THEN** a normalized regular non-symlink recipe file is written atomically to `<host_root>/shared/toolchains/<name>.json`
 - **AND** a later `--hull-toolchain remove <name>` deletes `<host_root>/shared/toolchains/<name>.json`
+
+#### Scenario: Schema 3 snapshot keeps state
+- **WHEN** the operator adds a schema 3 recipe with `state` through the macOS or Windows entry, recreates the machine and runs `restore`
+- **THEN** the restored toolchain declares the same state paths, and its existing host state directories are used again
 
 #### Scenario: Failed add leaves host recipe store unchanged
 - **WHEN** `--hull-toolchain add` fails validation, checksum verification, or the runtime image check
@@ -469,3 +477,25 @@ When a host sandbox data directory is active, `--hull-toolchain add` SHALL atomi
 #### Scenario: Untrusted or malformed saved recipe rejected
 - **WHEN** a file under `<host_root>/shared/toolchains/` is a symlink, has a filename mismatching its `name`, or fails recipe schema validation
 - **THEN** `restore` fails naming the offending recipe before fetching or executing any sources
+
+### Requirement: Schema 3 recipes
+Recipes SHALL accept `"schema": 3`, which allows everything schema 2 allows plus a `state` declaration of home-relative paths whose content persists. Schema 1 and 2 recipes SHALL stay valid and unchanged. A recipe with a schema this wrapper does not support SHALL be rejected, naming the schema, without ignoring unknown fields.
+
+#### Scenario: Runtime and bundle in one toolchain
+- **WHEN** a schema 3 recipe lists a pinned Node.js archive placed at `node/` and a local bundle archive providing `bin/openspec`, with `path` `["bin"]`
+- **THEN** `add` installs both into one root, the session gets `openspec` but not `node` on `PATH`, and the check runs `openspec --version` offline
+
+#### Scenario: Unknown schema
+- **WHEN** a recipe declares `"schema": 4`
+- **THEN** `add` and `check` fail naming the schema, and the library is unchanged
+
+### Requirement: Add applies the recipe check first
+`add` SHALL run the validation of `--hull-toolchain check` before pulling, downloading or copying any source, and SHALL print each declared state path after installation. The macOS and Windows entries SHALL forward `check` in the same way as the other subcommands.
+
+#### Scenario: Add refuses a state conflict before fetching
+- **WHEN** `add` receives a recipe whose state overlaps a reserved path
+- **THEN** it fails with the same report as `check`, before any pull or download, and the library is unchanged
+
+#### Scenario: Check from a Podman Machine host
+- **WHEN** the operator runs `--hull-toolchain check <recipe.json>` through the macOS or Windows entry
+- **THEN** the entry forwards the command, translating a Windows drive path as it does for `add`, and prints the same report

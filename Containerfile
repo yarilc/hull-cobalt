@@ -2,7 +2,6 @@
 # README.md ("Updating pinned image inputs") and record the result in docs/validation.md.
 FROM docker.io/library/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 
-ARG OPENSPEC_VERSION=2.3.0
 # Official agy release artifacts and SHA-512 values, as listed on 2026-12-07 by
 # https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_<arch>.json
 ARG AGY_VERSION=1.5.25
@@ -35,8 +34,6 @@ RUN --mount=type=secret,id=build-ca,required=false \
         libgcc-s1 libstdc++6 nano openssl patch podman \
         procps python3 ripgrep sed tar unzip util-linux xz-utils zip \
     && rm -f /tmp/apt-bootstrap-ca.pem \
-    && if [ -s /run/secrets/build-ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/build-ca; fi \
-    && npm install --global --omit=dev --ignore-scripts "@fission-ai/openspec@${OPENSPEC_VERSION}" \
     && printf '\nunset historylog\n' >> /etc/nanorc \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /root/.npm \
@@ -64,7 +61,6 @@ RUN --mount=type=secret,id=build-ca,required=false \
     && agy_reported=$(agy --version) \
     && case "$agy_reported" in "$AGY_VERSION"|"$AGY_VERSION "*) ;; *) echo "agy reports $agy_reported, expected $AGY_VERSION" >&2; exit 1 ;; esac \
     && file /usr/local/bin/agy \
-    && openspec --version \
     && rm -rf /hull-home \
     && mkdir -m 1777 /hull-home
 
