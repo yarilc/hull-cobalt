@@ -22,7 +22,7 @@ The image SHALL distribute the official Google `agy` CLI for Linux amd64 and arm
 - **THEN** the build fails with an explicit diagnosis without installing an incompatible binary
 
 ### Requirement: Complete documented toolset
-The image SHALL include Google installation and runtime dependencies applicable to the CLI, Bash, Git, Python 3, OpenSSL, Bubblewrap, the Podman client, OpenSpec, and documented search, editing, archive, and diagnostic tools. It SHALL NOT include a D-Bus daemon, GNOME keyring or libsecret tools.
+The image SHALL include Google installation and runtime dependencies applicable to the CLI, Bash, Git, Python 3, OpenSSL, Bubblewrap, the Podman client, and documented search, editing, archive, and diagnostic tools. It SHALL NOT include OpenSpec, a D-Bus daemon, GNOME keyring or libsecret tools.
 
 #### Scenario: Dependency inventory
 - **WHEN** image verification runs under a non-root identity
@@ -75,7 +75,7 @@ The image recipe SHALL install the exact Antigravity CLI (`agy`) version recorde
 - **THEN** the credential-free unit suite fails and names the violation
 
 ### Requirement: Version updates follow explicit maintenance
-The Antigravity notes in `README.md` SHALL describe the update procedure: read each architecture's release manifest, record the new `agy` version, artifact URLs, SHA-512 values and digest, rebuild explicitly with `HULL_COBALT_MAINTENANCE=1` and `--hull-build`, check `agy --version` and that `openspec` is absent, and record tested versions with a date. Sessions SHALL NOT update pinned inputs; OpenSpec updates use the toolchain library's recipe procedure.
+The Antigravity notes in `docs/antigravity.md` SHALL describe the update procedure: read each architecture's release manifest, record the new `agy` version, artifact URLs, SHA-512 values and digest, rebuild explicitly with `HULL_COBALT_MAINTENANCE=1` and `--hull-build`, check `agy --version` and that `openspec` is absent, and record tested versions with a date. Sessions SHALL NOT update pinned inputs; OpenSpec updates use the toolchain library's recipe procedure.
 
 #### Scenario: Maintainer updates agy
 - **WHEN** a maintainer follows the documented procedure to move to a new `agy` release

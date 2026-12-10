@@ -181,20 +181,23 @@ HULL_COBALT_IMAGE=localhost/hull-cobalt:previous hull-cobalt --version
 An absent image is built only with `HULL_COBALT_MAINTENANCE=1`.
 Explicit builds keep the layer cache; a changed recorded version or checksum in
 `Containerfile` invalidates the download layers, so the build downloads the
-recorded artifacts again and verifies their checksums. The build prints CLI and OpenSpec versions and binary architecture. It installs the
-recorded `agy` release, not the latest published one; Debian packages are not
-pinned, so builds are not bit-for-bit reproducible.
+recorded artifacts again and verifies their checksums. The build prints the
+`agy` version and binary architecture. It installs the recorded `agy` release,
+not the latest published one; Debian packages are not pinned, so builds are not
+bit-for-bit reproducible.
 
 ### Updating pinned image inputs
 
 1. Read `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json`
    and `linux_arm64.json` for the new release.
 2. Record `AGY_VERSION`, both `AGY_URL_*` values and both `AGY_SHA512_*` values,
-   and any new `OPENSPEC_VERSION` or base digest (from
+   and any new base digest (from
    `podman image inspect --format '{{.Digest}}'` after pulling
-   `docker.io/library/node:22-bookworm-slim`) in `Containerfile`.
-3. Rebuild with `--hull-build` and check `agy --version` and
-   `openspec --version`.
+   `docker.io/library/node:22-bookworm-slim`) in `Containerfile`. OpenSpec is
+   not an image input; update it through the toolchain library's recipe
+   procedure in [Toolchains & Container Tests](toolchains.md).
+3. Rebuild explicitly with `HULL_COBALT_MAINTENANCE=1 hull-cobalt --hull-build`
+   and check `agy --version` and that `openspec` is absent from the image.
 4. Update `tested.cli` in `agent/policies/default.json` to the same version
    (`tests/test_image_pins.py` checks it), remeasure the Google hosts, rerun
    the credential-free wrapper and image-pin suites and the applicable runtime
