@@ -2,6 +2,35 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.1.0]
+
+### Added
+
+- Adopt shared reference `hull-ref-15`. Project egress ACLs (`--hull-acl`)
+  grant read-only HTTPS access to explicitly approved paths. `hull-fetch`
+  uses those grants, and `--hull-netlog` shows the project's session traffic.
+- Schema 3 toolchain recipes can declare persistent state. Use
+  `--hull-toolchain check <recipe.json>` to validate a recipe offline.
+
+### Changed
+
+- **OpenSpec migration (breaking).** The runtime image drops the bundled CLI
+  and sessions stop mounting the host's `~/.config/openspec`. Register the
+  recipe from the [standalone OpenSpec kit](https://github.com/yarilc/openspec-toolchain)
+  with `hull-cobalt --hull-toolchain add <recipe.json>`. Copy the contents of your
+  existing configuration manually into `openspec/.config/openspec/` under
+  `~/.config/hull-toolchain-state/` on Linux and WSL or under
+  `.config/hull/shared/.config/hull-toolchain-state/` in your desktop home on
+  macOS and Windows. See [toolchain state](docs/toolchains.md#toolchain-state).
+- See [Antigravity authentication and persistent state](docs/antigravity.md#authentication-and-persistent-state) for account setup and configuration.
+
+### Fixed
+
+- `--hull-netlog --follow` emits the selected session's final complete records
+  once, in order, even when retention moves the log between reads.
+- Release archives include the guides linked from the README and validate
+  local document paths and headings in both `.tar.gz` and `.zip` formats.
+
 ## [1.0.0] - 2026-12-07
 
 ### Added
