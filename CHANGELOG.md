@@ -14,6 +14,8 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- Update the shared runtime base to Node.js 22.24.0, which includes security fixes.
+  Rebuild the runtime image under maintenance to use the updated base.
 - **OpenSpec migration (breaking).** The runtime image drops the bundled CLI
   and sessions stop mounting the host's `~/.config/openspec`. Register the
   recipe from the [standalone OpenSpec kit](https://github.com/yarilc/openspec-toolchain)
