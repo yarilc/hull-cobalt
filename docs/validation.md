@@ -1,5 +1,39 @@
 # Validation record
 
+## Adoption of `hull-ref-17`: 2026-12-14
+
+**Adopted.** `hull-core` tag `hull-ref-17`, commit `6d60f4a00e3019c4aaf42402f7404573306268f3`, from `hull-ref-16`. The copied files are `setup/setup.py` and `tests/test_setup.py`. The `tests/test_reference_copy.py` manifest moved to the tag, and `README.md`, `docs/mirrors.md`, and `docs/toolchains.md` were re-rendered from `hull-core`'s templates.
+
+**Evidence.** The [reference validation](https://github.com/yarilc/hull-core/blob/6d60f4a00e3019c4aaf42402f7404573306268f3/docs/validation.md#release-hull-ref-17-2026-12-14) holds the shared fixture unit results, Python 3.9 compilation, and real-Podman 6.2.0 verification. The adoption checklist used map SHA-256 `0ef556f5255e45fa60e794d8efad6eff0e90dae73c8b413eccfaff527ed5096e`.
+
+**Guide edits** in `docs/setup.md`:
+
+- Replaced the `"Wrappers share images."` section through the untag warning with the reference's `"Each wrapper owns its setup image IDs."` section (`isolate-wrapper-setup-images`).
+- Added the consolidated shared-store upgrade reset checklist under `## Managed installation and launch` with `hull-cobalt` commands (`document-upgrade-shared-store-reset`).
+
+The plan's `migration:` line for `docs/setup.md` is gone (`migration_notes()` returns `[]`).
+
+**Specs.** The archived change `2026-12-14-adopt-hull-ref-17` synced `openspec/specs/container-setup/spec.md` with the updated `Manual tag removal keeps in-use images` requirement and the added `Per-wrapper setup image identity` and `Upgrade documentation covers shared-store reset` requirements.
+
+**Session.** Linux `aarch64`, Python 3.11.2, private `0700` workspace-mounted `HULL_TEST_TMPDIR`. Parallel Gemini Hydrogen (`flash`) sub-agents ran the unit triad; static checks, tagged render check, serial runner probes, and the CI-equivalent packaging dry-run ran in the main session.
+
+| Check | Result |
+| --- | --- |
+| `HULL_TEST_TMPDIR=<private directory> python3 -m unittest tests.test_reference_copy tests.test_alignment tests.test_agent_profile` | Passed: 61 tests, 1 skipped (`test_protected_path_and_writable_overlap`, needs `HULL_TEST_STATE_ROOT`). The sibling check at `hull-ref-17` passed. |
+| `python3 -I ../hull-core/tools/legacy-names.py .` | Passed. |
+| `bash tests/run-runtime.sh --setup-runtime` | Unavailable (exit `1`) because `localhost/hull-cobalt:latest` is not built in this session (`Build the image first`). |
+| `bash tests/run-runtime.sh --wrapper` | Unavailable (exit `1`) because `localhost/hull-cobalt:latest` is not built in this session (`Build the image first`). |
+| Reference renderer, `--check --target ../hull-cobalt --tag hull-ref-17` | Passed. |
+| `git diff --check` | Passed. |
+| Strict spec validation of `container-setup` | Valid with no errors; keeps only the 5 pre-existing long-requirement warnings already on `main`. |
+| `openspec validate --specs` | Passed, 16 items. |
+| CI-equivalent packaging dry-run at adoption commit `00638c1bb5f71f8c8318106ef6bc0a732143424e` | Passed (`--source-repository yarilc/hull-cobalt`, `--source-revision 00638c1bb5f71f8c8318106ef6bc0a732143424e`, `sha256sum -c SHA256SUMS` OK). `Verified hull-cobalt-v1.1.0.tar.gz and hull-cobalt-v1.1.0.zip (89 files): identical trees, manifest complete, --hull-version and --hull-help passed`. |
+
+Follow-up after closure:
+
+- On WSL or the native Linux host, from `hull-core`: `bash tools/adoption-run.sh /Volumes/SSD1/Workspace/sandboxes/hull-cobalt hull-ref-16 hull-ref-17` (pending).
+- After rerunning `--hull-advanced-setup` on a real host alongside another adopted wrapper (pending): confirm distinct `io.hull.product=hull-cobalt` image IDs and matching wrapper tags in `podman ps`.
+
 ## Adoption of `hull-ref-16`: 2026-12-14
 
 **Adopted.** `hull-core` tag `hull-ref-16`, commit `86ad198e8a977bd05f23b7e760fb37a5a2cbcad1`, from `hull-ref-15`. The copied files are `.github/scripts/package_release.py`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `setup/setup.py`, `tests/test_release_packaging.py`, `tests/test_setup.py`. The `tests/test_reference_copy.py` manifest moved to the tag.
