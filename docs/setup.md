@@ -2,7 +2,7 @@
 
 The durable contract is [container-setup](../openspec/specs/container-setup/spec.md).
 The shared setup code (`setup/`) comes from `hull-core` at tag
-`hull-ref-16`. Antigravity values come from `agent/profile.json`. The archived change
+`hull-ref-17`. Antigravity values come from `agent/profile.json`. The archived change
 `openspec/changes/archive/<date>-add-container-setup/` retains the design, tasks
 and delta specifications.
 
@@ -287,7 +287,7 @@ verifies reuse after a real 305-second pause without authentication. Rollback
 uses the retained last-working release and its normal qualification checks;
 the previous receiver still has the five-minute inactivity defect.
 
-`hull-ref-16` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
+`hull-ref-17` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
 Refresh the images and guard together using the new checkout's setup and let
 setup renew qualification before activation.
 
@@ -558,6 +558,37 @@ proxy, engine and toolchain references are immutable IDs. An explicitly
 authorized ordinary `--hull-build` still operates on the selected named runtime
 image and is separate from setup's release transaction.
 
+Shared host stores are not guaranteed backward-compatible across Hull upgrades.
+All Hull wrappers on a host share the toolchain library (`hull-toolchains` and
+host-saved recipe snapshots on macOS/Windows), dependency mirror profiles
+(`hull-mirrors`), and project egress ACLs (`hull-acl`). Before upgrading Hull to
+a new version, remove existing entries from each shared store; after upgrading,
+reload them:
+
+```bash
+# Before upgrading Hull:
+hull-cobalt --hull-toolchain list
+hull-cobalt --hull-toolchain remove <name>
+hull-cobalt --hull-mirror list
+hull-cobalt --hull-mirror remove <name>
+# In each project directory that defines ACLs:
+hull-cobalt --hull-acl list
+hull-cobalt --hull-acl remove <id>
+
+# After upgrading Hull (run setup from the reviewed updated checkout):
+hull-cobalt --hull-toolchain add <recipe.json>
+hull-cobalt --hull-mirror add <profile.json>
+# In each project directory that needs ACLs:
+hull-cobalt --hull-acl add <rule>
+```
+
+On macOS and Windows, `--hull-toolchain remove <name>` also deletes the
+matching host-saved recipe snapshot under `~/.config/hull/shared/toolchains/`.
+Removing entries from these stores never touches wrapper credentials, project
+files, or persistent toolchain state (`~/.config/hull-toolchain-state/` on
+Linux/WSL, or `~/.config/hull/shared/.config/hull-toolchain-state/` on macOS and
+Windows).
+
 The previous release is retained. For rollback, stop setup updates, take the
 same installation lock, inspect the previous release and its `setup.json`, then
 atomically replace `current` with a symlink to that release. Alternatively run
@@ -571,14 +602,17 @@ other name of those images, and reports an image left without a name with
 persistent effects remain and are reported; setup does not remove shared
 engine resources or undo service enablement automatically.
 
-Wrappers share images. The proxy, engine and toolchain images are built from
-inputs that are identical in every wrapper, so the setups of several wrappers,
-and several releases of one wrapper, produce one image that carries all their
-tags. Setup records these images by immutable ID, so a launch always uses the
-image its release recorded. `podman ps` lists a container started from an ID
-under one of the image's tags, usually the one added last, so the egress and
-engine containers of a session can appear under another wrapper's tag. To see
-the image ID of each container and every name of an image:
+Each wrapper owns its setup image IDs. Setup labels the proxy, engine and
+guard toolchain images it builds with `io.hull.product=<wrapper>`, so different
+wrappers on the same Podman engine get distinct immutable image IDs while
+Podman still shares their underlying filesystem layers on disk. Multiple
+releases of the same wrapper can still share an image ID when build inputs are
+unchanged, and pre-migration installations built before this label existed may
+still share an unlabeled image ID across wrappers until setup reruns (causing
+`podman ps` to display another wrapper's tag for those older containers). Setup
+records these images by immutable ID, so a launch always uses the image its
+release recorded. To inspect the immutable image ID of each running container
+and every tag naming an image:
 
 ```bash
 podman ps --format '{{.Names}}  {{.ImageID}}'
@@ -614,7 +648,7 @@ tags that can be removed, and stop when they find no release.
 Remove each printed tag with `podman untag <tag> <tag>`. Untagging removes only
 that name: an image left without names stays until `podman image rm <id>` or a
 prune deletes it. Do not remove an image by ID with `podman image rm --force`,
-which deletes it for every wrapper that records it.
+which deletes it for every release or pre-migration installation that records it.
 
 If rolling back across a command-path or dispatcher-protocol change, restore
 the matching command/configuration as well; changing only `current` does not
