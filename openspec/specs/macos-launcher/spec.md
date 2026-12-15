@@ -29,12 +29,12 @@ The macOS entry SHALL target the shared dedicated `hull` Podman Machine by defau
 - **AND** it does not query, initialize or start a machine or create state
 
 #### Scenario: Management command help on the Mac
-- **WHEN** the operator runs `--hull-toolchain help`, `--hull-mirror help`, `--hull-acl help` or `--hull-netlog help`, or the same with `--help`, from the checkout or the managed Mac command
+- **WHEN** the operator runs `--hull-toolchain help`, `--hull-mirror help`, `--hull-acl help`, `--hull-netlog help` or `--hull-cache help`, or the same with `--help`, from the checkout or the managed Mac command
 - **THEN** the entry prints that command's detailed help from its checkout or installed copy with status 0
 - **AND** it does not query, initialize or start a machine or create state
 
 ### Requirement: Protected managed installation in the guest
-The macOS entry SHALL run both setup commands and every subsequent managed launch as the guest's non-root user. The active release, managed guest `setup.json`, egress control assets, container images, and extracted toolchain binaries/OCI store SHALL reside on protected native guest storage, while wrapper persistent state (`<wrapper>/config`, `<wrapper>/state`), portable `preferences.json`, shared directories (`shared/<relative>`), mirror profiles (`shared/mirrors/`), and saved toolchain recipes (`shared/toolchains/`) SHALL default to host `~/.config/hull/` over the verified `virtiofs` share. The Linux launcher SHALL operate on the guest-local verified Podman engine. Setup guidance that the Linux launcher gives for a launch from the macOS entry SHALL name the macOS entry's setup, not a path inside the guest.
+The macOS entry SHALL run setup and launches as the guest non-root user on the guest-local Podman engine. Releases, `setup.json`, egress assets, images, toolchains, guest caches (`~/.cache/hull/{projects,mirror}/`), and scratch (`~/.local/state/hull/scratch/`) SHALL stay on native guest storage. Wrapper state, `preferences.json`, shared dirs, mirrors, ACLs, recipes, and optional `.agents` SHALL default to host `~/.config/hull/`. Setup guidance SHALL name the Mac entry.
 
 #### Scenario: First setup and ordinary launch
 - **WHEN** an eligible machine has no managed release and the operator runs `--hull-setup` from the Antigravity checkout
@@ -43,7 +43,8 @@ The macOS entry SHALL run both setup commands and every subsequent managed launc
 
 #### Scenario: Machine recreation preserves host sandbox data
 - **WHEN** the dedicated `hull` Podman Machine is removed and recreated by rerunning `--hull-setup` on the Mac
-- **THEN** wrapper configuration/state under `~/.config/hull/<wrapper>/`, shared directories, mirror profiles under `~/.config/hull/shared/mirrors/`, portable `preferences.json`, and saved toolchain recipes under `~/.config/hull/shared/toolchains/` remain intact on the Mac
+- **THEN** wrapper configuration/state under `~/.config/hull/<wrapper>/`, shared directories, mirror profiles under `~/.config/hull/shared/mirrors/`, project ACLs under `~/.config/hull/shared/acl/`, optional global skills under `~/.config/hull/shared/.agents`, portable `preferences.json`, and saved toolchain recipes under `~/.config/hull/shared/toolchains/` remain intact on the Mac
+- **AND** guest project caches, trusted mirror cache (`~/.cache/hull/mirror/`), and scratch directories are recreated clean inside the new machine
 - **AND** setup seeds defaults from `preferences.json` and offers to restore missing saved toolchains
 
 #### Scenario: Advanced setup from a checkout
@@ -71,7 +72,7 @@ The macOS entry SHALL run both setup commands and every subsequent managed launc
 - **AND** a label refusal says to run its `chcon` command inside the machine
 
 ### Requirement: Workspace mapping and entry protection
-The macOS entry SHALL forward the canonical current project directory through an existing filesystem share at the same absolute path in the guest. The selected workspace scope SHALL apply in the guest, including its parent in worktree mode. Workspace binds SHALL exclude protected guest assets, macOS launch and machine control files, `~/.config/hull`, and the shared session-lock state directory. Wrapper state binds under `~/.config/hull` SHALL be restricted to that wrapper's own state subdirectories and declared shared directories, excluding `machine.json`, `preferences.json`, `shared/mirrors/`, `shared/toolchains/`, and sibling wrapper directories.
+The macOS entry SHALL forward the canonical current project directory through an existing filesystem share at the same absolute path in the guest. The selected workspace scope SHALL apply in the guest, including its parent in worktree mode. Workspace binds SHALL exclude protected guest assets, macOS launch and machine control files, `~/.config/hull`, and the shared session-lock state directory. Writable wrapper state binds under `~/.config/hull` SHALL be restricted to that wrapper's own state subdirectories and declared shared directories, excluding `machine.json`, `preferences.json`, `shared/mirrors/`, `shared/toolchains/`, `shared/acl/`, `shared/.agents`, and sibling wrapper directories. Share-probe files written in the workspace SHALL be removed before the session starts.
 
 #### Scenario: Shared project and Git worktree
 - **WHEN** setup or launch runs from a shared project path containing spaces or Unicode and the required worktree parent is also shared
@@ -83,7 +84,7 @@ The macOS entry SHALL forward the canonical current project directory through an
 - **THEN** launch fails with workspace guidance before session creation
 
 #### Scenario: Writable mount reaches the entry or control files
-- **WHEN** any workspace bind would expose the host entry, an entry alias or its writable ancestor, machine connection state, `~/.config/hull`, shared session-lock state, or protected guest assets, or when a state bind would expose `machine.json`, `preferences.json`, `shared/mirrors/`, `shared/toolchains/`, or another wrapper's directory
+- **WHEN** any workspace bind would expose the host entry, an entry alias or its writable ancestor, machine connection state, `~/.config/hull`, shared session-lock state, or protected guest assets, or when a writable state bind would expose `machine.json`, `preferences.json`, `shared/mirrors/`, `shared/toolchains/`, `shared/acl/`, `shared/.agents`, or another wrapper's directory
 - **THEN** the entry or guest launcher refuses the launch, including when overlap is reached through a path alias or case-folded spelling
 
 ### Requirement: Transparent terminal and argument transfer
@@ -261,7 +262,7 @@ The managed macOS launcher SHALL hold its machine session lease from guest start
 - **THEN** qualification uses its own fixed fixture input and the application receives the original input after the gate succeeds
 
 ### Requirement: Host data directory handoff on macOS
-The macOS entry SHALL verify that `~/.config/hull` is caller-owned, non-symlink, and private (`0700` when present) and SHALL forward it to the guest for setup and ordinary launches. The guest launcher SHALL verify that the forwarded path resolves on a writable `virtiofs` share and SHALL admit wrapper state mounts strictly inside that root's wrapper or shared subtrees while enforcing POSIX `0700`.
+The macOS entry SHALL verify `~/.config/hull` is caller-owned, non-symlink, and `0700`, forwarding it to the guest. The guest SHALL verify it lies on writable `virtiofs`, admit writable state mounts only inside wrapper/shared subtrees (excluding `shared/acl` and `shared/.agents`) with `0700`, admit `shared/.agents` strictly read-only under `HULL_COBALT_AGENTS_DIR=1`, and require native guest storage for guest project cache, trusted mirror cache, and scratch roots.
 
 #### Scenario: Host sandbox root forwarded and verified on virtiofs
 - **WHEN** the macOS entry runs `--hull-setup`, `--hull-advanced-setup`, or an ordinary launch
@@ -273,5 +274,13 @@ The macOS entry SHALL verify that `~/.config/hull` is caller-owned, non-symlink,
 - **THEN** the macOS entry stops before contacting the guest with a path-specific error and does not modify existing permissions
 
 #### Scenario: Cross-wrapper or control path overlap under ~/.config/hull refused
-- **WHEN** a macOS launch or setup attempts to mount `~/.config/hull`, `~/.config/hull/machine.json`, `shared/mirrors/`, `shared/toolchains/`, `preferences.json`, or another wrapper's directory as writable state
+- **WHEN** a macOS launch or setup attempts to mount `~/.config/hull`, `~/.config/hull/machine.json`, `shared/mirrors/`, `shared/toolchains/`, `shared/acl/`, `shared/.agents`, `preferences.json`, or another wrapper's directory as writable state
 - **THEN** the guest launcher refuses the launch before container creation
+
+#### Scenario: Read-only global skills admitted under ~/.config/hull
+- **WHEN** `HULL_COBALT_AGENTS_DIR=1` is forwarded on macOS and `~/.config/hull/shared/.agents` exists and is accessible
+- **THEN** the guest launcher mounts `~/.config/hull/shared/.agents` read-only at `/hull-home/.agents`
+
+#### Scenario: Guest cache or scratch redirected onto virtiofs refused
+- **WHEN** `XDG_CACHE_HOME` or `XDG_STATE_HOME` inside the guest points `~/.cache/hull/projects`, `~/.cache/hull/mirror`, or `~/.local/state/hull/scratch` onto a `virtiofs` host share
+- **THEN** the guest launcher refuses the launch before container creation naming the non-native storage path

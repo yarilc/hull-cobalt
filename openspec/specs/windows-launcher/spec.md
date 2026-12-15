@@ -368,12 +368,12 @@ The Windows entry SHALL coordinate dedicated Podman Machine startup and shutdown
 - **AND** when the remaining wrapper exits, it detects no active locks and stops the dedicated machine
 
 ### Requirement: Host-verified Windows NTFS sandbox data directory
-Before setup or launch enters WSL, the Windows entry SHALL ensure `%USERPROFILE%\.config\hull` has no reparse-point ancestors, is not a reparse point, is owned by the current user or `Administrators`, and uses an NTFS DACL with inheritance disabled granting access only to the current user SID, `SYSTEM`, and `Administrators`. Only after passing this check SHALL it forward the trusted host sandbox root into WSL for `drvfs` admission.
+Before entering WSL, the Windows entry SHALL verify `%USERPROFILE%\.config\hull` has no reparse points, is owned by the current user or `Administrators`, and uses a non-inherited NTFS DACL allowing only the user SID, `SYSTEM`, and `Administrators`, then forward it for `drvfs` admission (including `shared/acl/` and read-only `shared/.agents`). Guest caches (`~/.cache/hull/{projects,mirror}/`) and scratch roots SHALL stay on native WSL Linux storage, refusing `drvfs`/`9p`.
 
 #### Scenario: New Windows sandbox root created with user-only NTFS ACL
 - **WHEN** `%USERPROFILE%\.config\hull` does not yet exist and the operator runs `--hull-setup` or `--hull-install` on Windows
 - **THEN** the Windows entry creates the directory with inheritance disabled and an explicit NTFS DACL permitting only the current user SID, `SYSTEM`, and `Administrators`
-- **AND** it forwards the trusted host sandbox root into WSL so wrapper config, state, shared directories, mirror profiles, preferences, and toolchain recipes persist on the Windows host
+- **AND** it forwards the trusted host sandbox root into WSL so wrapper config, state, shared directories, mirror profiles, project ACLs, preferences, toolchain recipes, and optional read-only global skills persist on the Windows host
 
 #### Scenario: Existing Windows sandbox root with foreign principal or inherited ACL refused
 - **WHEN** `%USERPROFILE%\.config\hull` already exists on Windows with inherited permissions or an access rule granting access to a principal outside the current user SID, `SYSTEM`, and `Administrators` (such as `Users`, `Authenticated Users`, or `Everyone`)
@@ -388,6 +388,14 @@ Before setup or launch enters WSL, the Windows entry SHALL ensure `%USERPROFILE%
 - **WHEN** the Windows sandbox root passes host NTFS ACL and reparse-point checks during setup, install, or ordinary launch
 - **THEN** the Windows entry forwards the reserved host-verified sandbox markers into WSL (stripping any caller-supplied `WRAPPER_WINDOWS_*` or `WRAPPER_HOST_*` variables)
 - **AND** the WSL side translates the path via `wslpath` and admits `drvfs` privacy only for paths strictly inside that root on a confirmed `drvfs`/`9p` mount
+
+#### Scenario: Read-only global skills admitted on Windows host root
+- **WHEN** `$env:<P>_AGENTS_DIR='1'` is set in PowerShell and `%USERPROFILE%\.config\hull\shared\.agents` exists as a non-symlink directory
+- **THEN** the Windows entry forwards `<P>_AGENTS_DIR=1` and the guest launcher mounts `<host_root>/shared/.agents` read-only at `/hull-home/.agents`
+
+#### Scenario: Guest cache or scratch redirected onto drvfs refused
+- **WHEN** `XDG_CACHE_HOME` or `XDG_STATE_HOME` inside WSL points `~/.cache/hull/projects`, `~/.cache/hull/mirror`, or `~/.local/state/hull/scratch` onto `/mnt/...` (`drvfs`/`9p`)
+- **THEN** the guest launcher refuses the launch before container creation naming the non-native storage path
 
 ### Requirement: Windows setup reports WSL machine capacity
 Both setup modes SHALL display the online logical CPUs and total memory visible inside the selected running WSL 2 machine. They SHALL explain where to configure `processors` and `memory` globally for WSL 2 and how to restart WSL for the changes to take effect. Setup SHALL read the values without changing WSL settings or invoking a WSL shutdown.
@@ -426,18 +434,22 @@ The entry SHALL refuse a launch with status 1, before any engine query, when the
 - **THEN** the launch is refused before any engine query
 
 ### Requirement: State mounts stay clear of machine and shared data
-The entry SHALL refuse a launch with status 1, before any engine query, when any writable state mount overlaps the entry's directory, `%LOCALAPPDATA%\hull`, `machine.json`, `preferences.json`, `shared/mirrors/`, `shared/toolchains/`, or another wrapper's subtree under `%USERPROFILE%\.config\hull`. Paths on drive mounts SHALL be compared case-insensitively.
+The entry SHALL refuse a launch with status 1, before any engine query, when any writable state mount overlaps the entry's directory, `%LOCALAPPDATA%\hull`, `machine.json`, `preferences.json`, `shared/mirrors/`, `shared/toolchains/`, `shared/acl/`, `shared/.agents`, or another wrapper's subtree under `%USERPROFILE%\.config\hull`. Paths on drive mounts SHALL be compared case-insensitively.
 
 #### Scenario: Wrapper state mount reaches control or sibling paths under %USERPROFILE%\.config\hull
-- **WHEN** a state mount targets `%USERPROFILE%\.config\hull`, `machine.json`, `preferences.json`, `shared/mirrors/`, `shared/toolchains/`, or another wrapper's directory (in any letter case)
+- **WHEN** a writable state mount targets `%USERPROFILE%\.config\hull`, `machine.json`, `preferences.json`, `shared/mirrors/`, `shared/toolchains/`, `shared/acl/`, `shared/.agents`, or another wrapper's directory (in any letter case)
 - **THEN** the launch is refused before any engine query
 
 ### Requirement: Windows management command help
-The Windows entry SHALL print the detailed help of `--hull-toolchain`, `--hull-mirror`, `--hull-acl` and `--hull-netlog` from its checkout or installed copy when the only argument after the command is `help` or `--help`. It SHALL do so with status 0, without running `wsl.exe`, querying or starting a machine, or creating state.
+The Windows entry SHALL print the detailed help of `--hull-toolchain`, `--hull-mirror`, `--hull-acl`, `--hull-netlog` and `--hull-cache` from its checkout or installed copy when the only argument after the command is `help` or `--help`. It SHALL do so with status 0, without running `wsl.exe`, querying or starting a machine, or creating state.
 
 #### Scenario: Toolchain help with the machine stopped
 - **WHEN** the user runs `hull-cobalt.ps1 --hull-toolchain help` while the dedicated machine is stopped
 - **THEN** the toolchain help is printed, the machine stays stopped and the status is 0
+
+#### Scenario: Cache help with the machine stopped
+- **WHEN** the user runs `<name>.ps1 --hull-cache help` or `<name>.ps1 --hull-cache --help` while the dedicated machine is absent or stopped
+- **THEN** the cache help is printed, no `wsl.exe` or `podman.exe` command runs, the machine stays untouched, and the status is 0
 
 #### Scenario: Help form with extra arguments
 - **WHEN** the user runs `hull-cobalt.ps1 --hull-mirror help npm`
