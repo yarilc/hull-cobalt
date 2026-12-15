@@ -3,7 +3,8 @@
 ## Authentication and persistent state
 
 In shared mode, the configuration directory is mounted at
-`/hull-home/.gemini` below an ephemeral 512 MiB home. On native Linux
+`/hull-home/.gemini` below an ephemeral, executable home on native guest
+scratch storage, created empty for each session. On native Linux
 it defaults to `~/.gemini`. On macOS it defaults to
 `${HOME}/.config/hull/hull-cobalt/config`, and on Windows to
 `%USERPROFILE%\.config\hull\hull-cobalt\config`.

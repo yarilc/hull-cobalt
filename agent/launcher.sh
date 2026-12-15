@@ -20,6 +20,8 @@ AGENT_EXEC=/usr/local/bin/hull-cobalt-entrypoint
 AGENT_CONFIG_DIR_ENV=HULL_COBALT_CONFIG_DIR
 AGENT_CONFIG_HOME=.gemini
 AGENT_SHARED_DIRS=()
+AGENT_CACHE_DIRS=()
+AGENT_SCRATCH_DIRS=()
 AGENT_PRIVATE_SHARED_DIRS=0
 AGENT_APPROVAL_BYPASS_ENV=HULL_COBALT_YOLO
 # agy's native runtime components run from /tmp and the home (contract U7).

@@ -46,7 +46,7 @@ With `--hull-git-worktree`, the wrapper SHALL mount the immediate parent of the 
 
 ### Requirement: Read only system and temporary storage
 
-The container SHALL use a read-only root filesystem, writable state and workspace, and explicitly provisioned ephemeral tmpfs storage. It SHALL expose only these mounts, the read-only CA bundle when enabled, the toolchain library, and the guard and its session inputs in restricted modes. An engine-enabled session SHALL also see the host's `/sys` read-only. Host service sockets stay outside both the session and its engine. Because the profile declares executable temporary storage, `/tmp` and the ephemeral home SHALL be executable. `/var/tmp` and `/run` SHALL be `noexec`.
+The container SHALL use a read-only root filesystem, writable state and workspace, explicitly provisioned ephemeral `tmpfs` storage, a per-session guest-scratch home in shared and read-only state modes, executable guest scratch at `/hull-scratch`, and project guest cache at `/hull-cache`. It SHALL expose only these mounts, the read-only CA bundle when enabled, the toolchain library, and the guard and its session inputs in restricted modes. An engine-enabled session SHALL also see the host's `/sys` read-only. Host service sockets stay outside both the session and its engine. Because the profile declares executable temporary storage, `/tmp` and the ephemeral home SHALL be executable. `/var/tmp`, `/run` and `/hull-cache` SHALL be `noexec`.
 
 #### Scenario: System write attempt
 
@@ -56,14 +56,15 @@ The container SHALL use a read-only root filesystem, writable state and workspac
 #### Scenario: Explicit temporary paths
 
 - **WHEN** a CLI or shell container starts
-- **THEN** `/tmp` is writable and executable with `nosuid,nodev`, mode `1777`, and a 512 MiB limit
-- **AND** `/var/tmp` is writable with `nosuid,nodev,noexec`, mode `1777`, and a 512 MiB limit
-- **AND** with shared state the ephemeral home `/hull-home` is writable and executable with `nosuid,nodev`, mode `1777`, and a 512 MiB limit
+- **THEN** `/tmp` is writable and executable with `nosuid,nodev`, mode `1777`, and a 128 MiB limit
+- **AND** `/var/tmp` is writable with `nosuid,nodev,noexec`, mode `1777`, and a 64 MiB limit
+- **AND** with shared state the ephemeral home `/hull-home` is a private `0700` guest-scratch directory, writable and executable with `nosuid,nodev`, and not a `tmpfs`
+- **AND** `/hull-scratch` is writable and executable with `nosuid,nodev`, and `/hull-cache` is writable with `nosuid,nodev,noexec`
 - **AND** `/run` is a `nosuid,nodev,noexec` tmpfs with a 32 MiB limit that the session user cannot write
 
 #### Scenario: Temporary data expires
 
-- **WHEN** a session writes to `/tmp`, `/var/tmp` and the ephemeral home outside `.gemini`, terminates, and a new session starts
+- **WHEN** a session writes to `/tmp`, `/var/tmp`, `/hull-scratch` and the ephemeral home outside `.gemini`, terminates, and a new session starts
 - **THEN** those files are absent from the new session
 
 #### Scenario: Private keyring runtime
@@ -207,3 +208,14 @@ With `HULL_COBALT_STATE_DIR` unset or empty, the wrapper SHALL mount the selecte
 - **WHEN** `HULL_COBALT_READONLY_STATE=1` is set and a managed macOS or Windows session uses the existing default configuration under the verified host sandbox root
 - **THEN** the selected `<host_root>/hull-cobalt/config` is mounted read-only and writes there fail
 - **AND** the wrapper does not create missing state directories for the read-only launch
+
+### Requirement: Dedicated executable scratch and noexec cache
+Every session SHALL mount executable guest scratch at `/hull-scratch` and `noexec` project guest cache at `/hull-cache`, and `hull-egress-guard` SHALL keep granting Landlock `MAKE_SOCK` only to the `/tmp`, `/run` and `/var/tmp` `tmpfs` mounts.
+
+#### Scenario: Executable scratch and noexec cache
+- **WHEN** a session writes and runs a compiled binary under `/hull-scratch` and attempts to execute a binary under `/hull-cache`
+- **THEN** execution succeeds in `/hull-scratch` (on an executable native guest filesystem) and is denied in `/hull-cache`
+
+#### Scenario: Executable temporary storage leaves the cache noexec
+- **WHEN** an Antigravity session starts with the profile's `native.exec_tmp`
+- **THEN** `/tmp` and the guest-backed ephemeral `/hull-home` allow execution while `/var/tmp`, `/run`, and `/hull-cache` keep `noexec`

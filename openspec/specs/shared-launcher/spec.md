@@ -27,6 +27,11 @@ Defines how Antigravity's launcher is built from the shared Bash core of the `hu
 - **WHEN** the alignment test reads `AGENT_CREDENTIALS`
 - **THEN** it lists `gemini-api=GEMINI_API_KEY` and `google-account=` with an empty credential
 
+#### Scenario: Guest cache and scratch directories match the profile
+- **WHEN** the alignment test reads `AGENT_CACHE_DIRS` and `AGENT_SCRATCH_DIRS`
+- **THEN** both are empty, matching a profile without `native.cache_dirs` or `native.scratch_dirs`
+- **AND** an entry or `exec` flag that differs from the profile fails the test naming the field
+
 #### Scenario: Help documents the agent variables
 - **WHEN** `--hull-help` runs
 - **THEN** it lists `HULL_COBALT_YOLO` with `--dangerously-skip-permissions` and `GEMINI_API_KEY` with its forwarding rule after the common variables, and states that the container has no D-Bus session or keyring
@@ -231,7 +236,7 @@ The shared core SHALL call Antigravity agent code only through the documented ho
 - **THEN** none contains the session token or the container ID
 
 #### Scenario: Hook output outside its contract
-- **WHEN** a hook returns a writable bind, a mount over `/tmp`, `/run`, the workspace, the home or another mount, a malformed tmpfs size, or a variable name the core sets
+- **WHEN** a hook returns a writable bind, a mount over `/tmp`, `/run`, `/var/tmp`, `/hull-cache`, `/hull-scratch`, `/hull-home/.agents`, a profile `cache_dirs` or `scratch_dirs` destination, the workspace, the home or another mount, a malformed tmpfs size, or a variable name the core sets (including `HULL_CACHE_DIR` and `HULL_SCRATCH_DIR`)
 - **THEN** the core refuses to start the session and names the hook
 
 #### Scenario: Leftover help hook
@@ -261,3 +266,15 @@ The wrapper's shared CI workflow SHALL pin the PSScriptAnalyzer version and pack
 #### Scenario: Kit ships a different analyzer
 - **WHEN** the `powershell` toolchain kit ships a PSScriptAnalyzer version other than the pin
 - **THEN** the reference's host unit test fails naming both versions, and this wrapper keeps the adopted pin until it adopts a reference tag that changes it
+
+### Requirement: Guest storage in the shared core
+The core SHALL keep project cache keying (including linked Git worktrees, without running `git`), guest scratch setup, mount depth sorting and crash reconciliation in Bash and GNU coreutils. Every session SHALL export `HULL_CACHE_DIR=/hull-cache` and `HULL_SCRATCH_DIR=/hull-scratch`, and `--hull-help` SHALL list `HULL_COBALT_AGENTS_DIR` among the common variables.
+
+#### Scenario: Project cache and scratch without host Python
+- **WHEN** an unrestricted session with `HULL_COBALT_TOOLCHAINS=0` launches in a linked Git worktree on a host without Python 3
+- **THEN** `launcher/core.sh` resolves the verified main repository path, computes the SHA-256 project cache key, reconciles orphaned scratch directories, and mounts `/hull-cache` and `/hull-scratch` using only Bash and GNU coreutils
+
+#### Scenario: Common storage variables and global skills opt-in
+- **WHEN** an Antigravity session starts or `--hull-help` runs
+- **THEN** the session exports `HULL_CACHE_DIR=/hull-cache` and `HULL_SCRATCH_DIR=/hull-scratch`
+- **AND** `--hull-help` lists `HULL_COBALT_AGENTS_DIR` in the common variables section

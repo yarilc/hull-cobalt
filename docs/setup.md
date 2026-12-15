@@ -2,7 +2,7 @@
 
 The durable contract is [container-setup](../openspec/specs/container-setup/spec.md).
 The shared setup code (`setup/`) comes from `hull-core` at tag
-`hull-ref-17`. Antigravity values come from `agent/profile.json`. The archived change
+`hull-ref-18`. Antigravity values come from `agent/profile.json`. The archived change
 `openspec/changes/archive/<date>-add-container-setup/` retains the design, tasks
 and delta specifications.
 
@@ -225,12 +225,34 @@ Fix those host prerequisites separately. Setup never installs host packages,
 uses sudo, edits subordinate-ID mappings, enables lingering, changes WSL init,
 disables security policy or silently selects unrestricted networking.
 
-On SELinux engines, setup lists any wrapper-owned state directories and
-toolchain library that need a container label. When it applies the basic plan,
-or after advanced apply consent, it applies
-`container_file_t:s0` and reports the changes. It labels its own disposable
-smoke workspace, and operator workspaces keep their existing labels. For macOS
-installation and validation, see the [Apple Silicon guide](macos.md).
+When the verified engine reports SELinux enabled
+(`podman info --format '{{.Host.Security.SELinuxEnabled}}'`), the plan lists each
+planned state directory, the toolchain library, existing toolchain state
+subdirectories under `<shared_dirs_base>/.config/hull-toolchain-state`, and any
+existing guest cache roots (`${XDG_CACHE_HOME:-$HOME/.cache}/hull/projects` and
+`${XDG_CACHE_HOME:-$HOME/.cache}/hull/mirror`)
+that confined containers cannot use yet:
+`label for container use (SELinux, container_file_t:s0, recursive): <path>`.
+A directory needs no label when it already has the shared container label or
+lies on a filesystem mounted with a fixed `context=` option, such as the Podman
+machine's host share on a Mac. Applying the basic plan or approving the advanced plan covers the listed labels. After preparing the state directories, setup creates a missing
+library, labels each listed directory with `chcon -R -t container_file_t -l s0`
+and reports `Labeled for container use (SELinux): <path>` among the persistent
+preparation effects. Per-session guest scratch mounts (`/hull-scratch`, ephemeral
+home, profile `scratch_dirs`, and `READONLY_STATE=1` scratch caches) use private
+`:Z` labels at launch without touching host state, while shared project caches
+and the trusted proxy-only mirror cache use `container_file_t:s0`. A failing `chcon` stops setup with its error. Setup also
+labels its disposable smoke workspace, which it removes afterwards, and stages
+any opted-in host CA bundle as a private `0400` copy in a labeled temporary
+directory for `build-ca` image build secrets without relabeling the operator's
+CA file. It never lists or labels an operator workspace, and host-sandbox control
+directories (`machine.json`, `preferences.json`, `shared/mirrors/`, `shared/acl/`,
+`shared/toolchains/`, and `shared/.agents`) remain excluded from writable state
+mounts. `container_file_t` is a customizable
+type in the targeted policy, so a plain `restorecon` keeps the labels. Rerun
+setup after `restorecon -F` or a forced relabel of the operating system has
+reset them; launches stop with that guidance until then.
+For macOS installation and validation, see the [Apple Silicon guide](macos.md).
 
 Every agent container, in every mode, and every mirror or provider proxy drops all
 capabilities and enables no-new-privileges. Setup smoke verifies zero capability
@@ -287,7 +309,7 @@ verifies reuse after a real 305-second pause without authentication. Rollback
 uses the retained last-working release and its normal qualification checks;
 the previous receiver still has the five-minute inactivity defect.
 
-`hull-ref-17` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
+`hull-ref-18` uses mux protocol 2 and guard revision `abi3-seccomp-mux-v2`.
 Refresh the images and guard together using the new checkout's setup and let
 setup renew qualification before activation.
 

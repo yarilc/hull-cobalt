@@ -76,11 +76,12 @@ hull-cobalt
 | Add or list dependency mirror profiles | `hull-cobalt --hull-mirror add <profile.json>` / `list` |
 | Grant this project read-only web access | `hull-cobalt --hull-acl add <rule>` / `list` / `remove <id>` |
 | Show the session traffic log | `hull-cobalt --hull-netlog [--follow] [--session <n>] [--json]` |
+| Inspect or prune guest cache and scratch | `hull-cobalt --hull-cache list` / `prune <targets...>` |
 | Run basic setup or refresh after an update | `hull-cobalt --hull-setup` (Windows: `.\hull-cobalt.ps1 --hull-install`) |
 | Choose networking, paths and other setup options | `hull-cobalt --hull-advanced-setup` |
 | Show the installed product version | `hull-cobalt --hull-version` |
 | Show all options and environment variables | `hull-cobalt --hull-help` |
-| Show the subcommands of a management command | `hull-cobalt --hull-toolchain help` (also `--hull-mirror`, `--hull-acl`, `--hull-netlog`) |
+| Show the subcommands of a management command | `hull-cobalt --hull-toolchain help` (also `--hull-mirror`, `--hull-acl`, `--hull-netlog`, `--hull-cache`) |
 
 The runtime image no longer includes the OpenSpec CLI, and sessions no longer share the host's `~/.config/openspec`. To keep using OpenSpec, add the OpenSpec toolchain from the [`openspec-toolchain`](docs/toolchains.md#standalone-toolchain-repositories) kit; its configuration then persists as [toolchain state](docs/toolchains.md#toolchain-state). Copy an existing configuration by hand if you want it, into `<area>/openspec/.config/openspec/` as described by the host layout in [toolchain state](docs/toolchains.md#toolchain-state): for example `~/.config/hull-toolchain-state/openspec/.config/openspec/` on native Linux, below `${HOME}/.config/hull/shared/.config/hull-toolchain-state` on macOS and Windows Podman Machine hosts.
 
@@ -127,4 +128,4 @@ More details are in [docs/antigravity.md](docs/antigravity.md):
 
 **Contracts & maintainers:** [Setup reference](docs/setup.md) · [Network contract](docs/network-contract.md) · [Validation record](docs/validation.md)
 
-Shared components and user guides adopted from `hull-core` `hull-ref-17`.
+Shared components and user guides adopted from `hull-core` `hull-ref-18`.

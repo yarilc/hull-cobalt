@@ -88,7 +88,7 @@ Every agy and shell container SHALL be created with an empty read-only tmpfs at 
 
 ### Requirement: Terminal-compatible device mounts
 
-Every agy and shell container SHALL keep automatic read-only tmpfs provisioning enabled, so that the engine provides `/dev` with its standard device nodes and a `devpts` at `/dev/pts` that allows pseudo-terminals, and a terminal attaches where `--read-only-tmpfs=false` would make `/dev` read-only. The container SHALL mask `/dev/shm` with an empty read-only tmpfs. Automatic provisioning SHALL add no writable path beyond the explicit temporary mounts and the engine's `/dev`.
+Every agy and shell container SHALL keep automatic read-only tmpfs provisioning enabled, so that the engine provides `/dev` with its standard device nodes and a `devpts` at `/dev/pts` that allows pseudo-terminals, and a terminal attaches where `--read-only-tmpfs=false` would make `/dev` read-only. The container SHALL mask `/dev/shm` with an empty read-only tmpfs. Automatic provisioning SHALL add no writable path beyond the explicit temporary and guest storage mounts and the engine's `/dev`.
 
 #### Scenario: Terminal attaches on an engine that mounts /dev read-only
 
@@ -104,7 +104,7 @@ Every agy and shell container SHALL keep automatic read-only tmpfs provisioning 
 #### Scenario: Temporary mounts keep their agy policy
 
 - **WHEN** a session starts
-- **THEN** `/tmp` keeps its executable 512 MiB policy, `/var/tmp` its `noexec` 512 MiB policy, `/run` its `noexec` 32 MiB policy and the ephemeral home its executable 512 MiB tmpfs
+- **THEN** `/tmp` keeps its executable 128 MiB policy, `/var/tmp` its `noexec` 64 MiB policy, `/run` its `noexec` 32 MiB policy and the ephemeral home its executable guest-scratch mount
 - **AND** no writable `/var/log` tmpfs or writable `/dev/shm` is introduced by automatic provisioning
 
 ### Requirement: Only the systemd cgroup manager delegates controllers
@@ -236,7 +236,7 @@ Every agy and shell container SHALL drop all Linux capabilities and enable conta
 
 ### Requirement: Launch inputs on SELinux hosts
 
-Restricted launches SHALL mount verified, privately labeled copies of bound release files. With host CA trust enabled, a launch or build SHALL use a private staged copy of the selected bundle. On SELinux engines, the launcher SHALL label its newly created stage and state directories before use and refuse any existing mounted wrapper-owned directory that lacks a container-accessible label.
+Restricted launches SHALL mount verified, privately labeled copies of bound release files. With host CA trust, a launch or build SHALL use a private staged copy of the bundle. On SELinux engines, the launcher SHALL label agent-exclusive scratch binds (`/hull-home`, `/hull-scratch`, `scratch_dirs`) privately with `:Z`, label the stage, state, session and guest cache directories it creates before use, and refuse any existing mounted wrapper-owned directory that lacks a container-accessible label.
 
 #### Scenario: Guard from a release that containers cannot map
 - **WHEN** SELinux is enforcing and the release lives where confined containers cannot map or read its files
@@ -244,16 +244,20 @@ Restricted launches SHALL mount verified, privately labeled copies of bound rele
 - **AND** the release files keep their labels and the copies are removed with the session
 
 #### Scenario: Existing directory without a container label
-- **WHEN** SELinux is enabled and an existing state directory or toolchain library that the launch mounts has neither the shared container label nor a fixed filesystem context
+- **WHEN** SELinux is enabled and an existing state directory, toolchain library, toolchain state directory, project cache directory, or trusted mirror cache directory (`~/.cache/hull/mirror`) that the launch mounts has neither the shared container label nor a fixed filesystem context
 - **THEN** the launch stops before creating the container, names the directory and directs the operator to rerun setup or to label that directory
 - **AND** the launch does not relabel the directory
 
 #### Scenario: Directory created by the launch
-- **WHEN** SELinux is enabled and the launch creates a new state directory or toolchain library
-- **THEN** it gives that new empty directory the shared container label before mounting it
+- **WHEN** SELinux is enabled and the launch creates a new state directory, toolchain library, project cache directory, or trusted mirror cache directory
+- **THEN** it gives that new empty directory the shared container label (`container_file_t:s0`) before mounting it
+
+#### Scenario: Per-session scratch directories receive private container isolation on SELinux
+- **WHEN** SELinux is enforcing and a session starts with guest scratch `/hull-home` and `/hull-scratch`
+- **THEN** those agent-exclusive scratch bind mounts receive private per-container SELinux MCS labels (`:Z`) while the shared proxy/agent egress session directory and trusted mirror cache keep the shared `container_file_t:s0` label
 
 #### Scenario: Session directory on an SELinux engine
-- **WHEN** SELinux is enforcing and a launch creates its private session directory, in the egress runtime directory or the temporary directory
+- **WHEN** SELinux is enforcing and a launch creates its private session directory, in the egress runtime directory or the scratch directory
 - **THEN** the new empty directory gets the shared container label before any session file is created in it
 - **AND** the egress proxy can read its configuration and write its transport and logs, and the agent and the session container engine can read the session files mounted into them
 - **AND** a failure to label it stops the launch before any container is created
@@ -277,10 +281,10 @@ Restricted launches SHALL mount verified, privately labeled copies of bound rele
 - **THEN** the launch neither labels nor checks it, and the engine reports any denial
 
 ### Requirement: Ephemeral home disables image copy-up
-When a session mounts an ephemeral home tmpfs in shared-state or read-only-state mode, the mount SHALL disable image copy-up (`notmpcopyup`) so the ephemeral home starts empty and never inherits files, caches, or root-owned directories from the image layer below nested state mounts.
+When a session mounts an ephemeral `/hull-home` in shared-state or read-only-state mode, the mount SHALL bind a freshly created empty per-session guest scratch directory so the ephemeral home starts completely empty, inherits no image-layer files, caches, or root-owned directories, and never triggers image copy-up below nested state mounts.
 
 #### Scenario: Ephemeral home does not copy image-layer files
 
-- **WHEN** a session starts in shared-state or read-only-state mode with an ephemeral home tmpfs and a nested mount below `/hull-home` (such as `/hull-home/.config/<dir>`)
-- **THEN** the ephemeral home tmpfs is mounted with `notmpcopyup` and starts without image-layer content
-- **AND** the runtime creates intermediate mount-point directories traversable by the non-root caller so the nested mount remains accessible
+- **WHEN** a session starts in shared-state or read-only-state mode with a guest-scratch ephemeral `/hull-home` and a nested mount below `/hull-home` (such as `/hull-home/.config/<dir>`)
+- **THEN** `/hull-home` starts completely empty with no image-layer files or root-owned caches
+- **AND** intermediate mount-point directories created inside that scratch directory are owned by the mapped caller and removed when the session ends

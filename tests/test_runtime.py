@@ -283,23 +283,26 @@ for line in pathlib.Path('/proc/self/mountinfo').read_text().splitlines():
     sep = fields.index('-')
     mounts[fields[4]] = (fields[5].split(','), fields[sep+1], fields[sep+3].split(','))
 import sys
-checks = [('/tmp', 512*1024*1024, True), ('/var/tmp', 512*1024*1024, False), ('/run', 32*1024*1024, False)]
+checks = [('/tmp', 128*1024*1024, True), ('/var/tmp', 64*1024*1024, False), ('/run', 32*1024*1024, False)]
 if sys.argv[1:] == ['shared']:
-    # The shared-state home is an ephemeral tmpfs; the profile makes it executable.
-    checks.append(('/hull-home', 512*1024*1024, True))
+    # The shared-state home is a fresh per-session directory on native guest
+    # scratch storage, not tmpfs; the profile makes it executable.
+    checks.append(('/hull-home', None, True))
 for path, limit, executable in checks:
     options, fs, super_options = mounts[path]
-    assert fs == 'tmpfs', (path, fs)
+    assert (fs == 'tmpfs') == (limit is not None), (path, fs)
     assert {'rw', 'nosuid', 'nodev'} <= set(options), (path, options)
     assert ('noexec' not in options) == executable, (path, options)
-    stats = os.statvfs(path)
-    assert stats.f_blocks * stats.f_frsize == limit, (path, stats)
+    if limit is not None:
+        stats = os.statvfs(path)
+        assert stats.f_blocks * stats.f_frsize == limit, (path, stats)
     if path == '/run':
-        # Only /tmp, /var/tmp and the home are mode 1777 (contract L7).
+        # Only /tmp and /var/tmp are mode 1777 (contract L7).
         assert not os.access(path, os.W_OK), path
         print(path, 'limit', limit, 'read-only for the session user')
         continue
-    assert pathlib.Path(path).stat().st_mode & 0o7777 == 0o1777
+    mode = 0o700 if limit is None else 0o1777
+    assert pathlib.Path(path).stat().st_mode & 0o7777 == mode, path
     target = pathlib.Path(path) / 'antigravity-execution-probe'
     target.write_bytes(pathlib.Path('/bin/true').read_bytes())
     target.chmod(0o755)
@@ -316,7 +319,7 @@ for path, limit, executable in checks:
         self.assert_success(result)
         self.assert_success(self.shell(
             'for path in /tmp /var/tmp; do test ! -e "$path/antigravity-ephemeral"; done\n'))
-        # Shared state (the default): the home is an executable 512 MiB tmpfs.
+        # Shared state (the default): the home is an executable guest-scratch directory.
         result = self.shell('python3 -c ' + shlex.quote(probe) + ' shared\n', HULL_COBALT_STATE_DIR='')
         self.assert_success(result)
         self.assert_success(self.shell('test ! -e /hull-home/antigravity-ephemeral\n',

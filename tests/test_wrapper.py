@@ -50,6 +50,17 @@ class WrapperTests(unittest.TestCase):
         self.env = {'PATH': str(self.bin) + ':' + os.environ['PATH'], 'HOME': str(self.home),
                     'HULL_COBALT_NETWORK': 'unrestricted', 'HULL_COBALT_MAINTENANCE': '1',
                     'FAKE_LABEL_HASH': LABEL_HASH, 'FAKE_LOG': str(self.log)}
+        fstype = subprocess.run(['findmnt', '-n', '-o', 'FSTYPE', '-T', str(self.base)],
+                                text=True, capture_output=True).stdout.strip()
+        if fstype in ('virtiofs', 'drvfs', '9p', 'vboxsf', 'fuse.osxfs'):
+            # The core keeps guest cache and scratch off host shares, as the reference's test_wrapper.py does.
+            native_tmp = tempfile.TemporaryDirectory(prefix='hull-cobalt-native-')
+            self.addCleanup(native_tmp.cleanup)
+            native_base = Path(native_tmp.name)
+            (native_base / 'cache').mkdir(mode=0o700)
+            (native_base / 'state').mkdir(mode=0o700)
+            self.env['XDG_CACHE_HOME'] = str(native_base / 'cache')
+            self.env['XDG_STATE_HOME'] = str(native_base / 'state')
 
     def run_wrapper(self, *args, wrapper=WRAPPER, **env):
         self.log.unlink(missing_ok=True)
@@ -276,7 +287,9 @@ class RestrictedTests(WrapperTests):
         input_file = phase / 'input.json'
         input_file.write_text('{}')
         input_file.chmod(0o600)
+        # The gate keeps the probe's guest cache and scratch below its fixture home, as in the reference.
         result = self.run_offline('--hull-qualify-probe', HULL_COBALT_YOLO='1', HOME=str(home),
+                                  XDG_CACHE_HOME='', XDG_STATE_HOME='',
                                   HULL_COBALT_STATE_DIR=str(phase / 'state'),
                                   HULL_COBALT_QUALIFICATION_INPUT=str(input_file))
         self.assertEqual(result.returncode, 0, result.stderr)
