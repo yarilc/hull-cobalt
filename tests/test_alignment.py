@@ -688,9 +688,12 @@ class LauncherConsistency(unittest.TestCase):
             profile_path.write_text(json.dumps(raw))
             self.assertEqual(sorted(agent_part_mismatches(copy)), ['AGENT_CACHE_DIRS', 'AGENT_SCRATCH_DIRS'])
             part = copy / 'agent/launcher.sh'
-            part.write_text(part.read_text()
-                            .replace('AGENT_CACHE_DIRS=()', 'AGENT_CACHE_DIRS=(.local/share/tool:exec .cache/tool-data:noexec)')
-                            .replace('AGENT_SCRATCH_DIRS=()', 'AGENT_SCRATCH_DIRS=(.local/state/tool-log)'))
+            # Replace the whole declarations: a wrapper profile may already declare guest directories.
+            text = re.sub(r'^AGENT_CACHE_DIRS=\(.*\)$', 'AGENT_CACHE_DIRS=(.local/share/tool:exec .cache/tool-data:noexec)',
+                          part.read_text(), count=1, flags=re.M)
+            text = re.sub(r'^AGENT_SCRATCH_DIRS=\(.*\)$', 'AGENT_SCRATCH_DIRS=(.local/state/tool-log)', text,
+                          count=1, flags=re.M)
+            part.write_text(text)
             self.assertEqual(agent_part_mismatches(copy), [])
             part.write_text(part.read_text().replace('.local/share/tool:exec', '.local/share/tool:noexec'))
             self.assertEqual(agent_part_mismatches(copy), ['AGENT_CACHE_DIRS'])

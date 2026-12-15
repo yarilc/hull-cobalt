@@ -16,7 +16,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE_TAG = 'hull-ref-18'
-REFERENCE_COMMIT = '6f3611f9b0cd4596917fea8ca8424e6593dd9f98'
+REFERENCE_COMMIT = '93259e4095c57536d51be6c6b385d43907f9dd48'
 SIBLING = ROOT.parent / 'hull-core'
 # Shared directories whose complete file set is fixed by the manifest.
 CLOSED_DIRECTORIES = ('.github', 'launcher', 'network', 'setup')
@@ -125,7 +125,7 @@ MANIFEST = {
     'tests/sandbox_profile.py': 'cb17cee77c8676ec00a39c7bd18751dc3690cd4b277a76cc8127b1b025ce0265',
     'tests/test_acl.py': 'c8c98265df43aa798cb8d7adaa9c6c1ddfd2be72c47e872bff8fde6e6352b705',
     'tests/test_agent_profile.py': 'c46bb23698d5960c5e4e0fc3019474e7f708fb21b238a4322dddcc86ae1b610e',
-    'tests/test_alignment.py': '69384010fda18ef2c11fc72456fc96a965c4639c8412a4ad24e08fd86cec99a4',
+    'tests/test_alignment.py': '9c989f7b21b8167f1a6340ed779e310c69d65d51f4e7f3b2b1dda26ec0e9a71f',
     'tests/test_cache.py': '108f09af01ec4a8cf2146ff4732d8d1fcf190c75898084de9c0f75985eef668b',
     'tests/test_dependency_mirror.py': 'ad94e26206e8d303dea92388545df0190fa413a444f776845d7c4b7f524ccea4',
     'tests/test_engine.py': '743debd9ab77292a178123caf584b6599f4cb2dbc61cd9a63e2e47e46e433860',
