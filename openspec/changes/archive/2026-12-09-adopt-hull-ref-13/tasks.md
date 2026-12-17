@@ -23,6 +23,6 @@
 
 ## Follow-up after closure
 
-- on WSL or the native Linux host, from hull-core: bash tools/adoption-run.sh /Volumes/SSD1/Workspace/sandboxes/hull-cobalt hull-ref-12 hull-ref-13
+- on WSL or the native Linux host, from hull-core: bash tools/adoption-run.sh ../hull-cobalt hull-ref-12 hull-ref-13
 - copy the Darwin dispatch from the reference Bash entry into the wrapper Bash entry, then verify setup and launch on Apple Silicon with rootless libkrun using the docs/macos.md checklist
 - on a Windows host, from hull-core: .\tools\windows-validate.ps1 -Checkout <the Windows checkout>, on Windows PowerShell 5.1
