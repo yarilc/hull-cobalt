@@ -23,6 +23,7 @@ printf '%s\n' "$linking"
 getconf GNU_LIBC_VERSION
 [[ "$AGY_CLI_DISABLE_AUTO_UPDATE" == true ]]
 [[ -w "$HOME" && -w /tmp && ! -w /usr ]]
-findmnt --noheadings --output OPTIONS --target / | grep -Eq '(^|,)ro(,|$)'
+root_options=$(findmnt --noheadings --output OPTIONS --target /)
+grep -Eq '(^|,)ro(,|$)' <<< "$root_options"
 touch /tmp/antigravity-image-smoke
 printf 'Image smoke checks passed.\n'
