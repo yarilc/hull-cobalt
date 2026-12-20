@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [1.2.0]
+
 ### Added
 
 - **Storage classes.** Sessions get two native Linux guest stores. `/hull-cache`
