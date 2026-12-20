@@ -197,7 +197,7 @@ Move a pin only to a release that the family update admission policy admits
 2. Record `AGY_VERSION`, both `AGY_URL_*` values and both `AGY_SHA512_*` values,
    and any new base digest (from
    `podman image inspect --format '{{.Digest}}'` after pulling
-   `docker.io/library/node:22-bookworm-slim`) in `Containerfile`. OpenSpec is
+   `docker.io/library/node:24-bookworm-slim`) in `Containerfile`. OpenSpec is
    not an image input; update it through the toolchain library's recipe
    procedure in [Toolchains & Container Tests](toolchains.md).
 3. Rebuild explicitly with `HULL_COBALT_MAINTENANCE=1 hull-cobalt --hull-build`

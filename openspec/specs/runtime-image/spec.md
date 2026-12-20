@@ -64,7 +64,7 @@ The image build context SHALL deny local inputs by default and allow only root-l
 - **THEN** a launch without `--hull-build` stops naming the rebuild command
 
 ### Requirement: Runtime image inputs are pinned
-The image recipe SHALL install the exact Antigravity CLI (`agy`) version recorded by `AGY_VERSION` and the policy's tested CLI and reference the pinned `node:22-bookworm-slim` base by digest. It SHALL install no OpenSpec CLI: `OPENSPEC_VERSION`, the `@fission-ai/openspec` install and the `openspec --version` build check SHALL be absent. No floating tag or version range SHALL select an input, and agy self-update SHALL NOT change the installed version in a session.
+The image recipe SHALL install the exact Antigravity CLI (`agy`) version recorded by `AGY_VERSION` and the policy's tested CLI and reference the pinned `node:24-bookworm-slim` base by digest. It SHALL install no OpenSpec CLI: `OPENSPEC_VERSION`, the `@fission-ai/openspec` install and the `openspec --version` build check SHALL be absent. No floating tag or version range SHALL select an input, and agy self-update SHALL NOT change the installed version in a session.
 
 #### Scenario: Build uses recorded versions
 - **WHEN** the image is built with `--hull-build`
