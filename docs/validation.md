@@ -1,5 +1,84 @@
 # Validation record
 
+## Antigravity CLI update (2026-12-20)
+
+An update check at 2026-12-20T11:05Z, under the admission policy in `hull-core`
+`docs/propagation.md` ("Updating pinned upstream inputs"), admits Antigravity CLI
+1.6.1. The agent CLI check of 2026-12-20T01:29Z had held this input until 1.6.1
+reached 36 hours.
+
+| Input | Current pin | Releases after the pin (publication time, source) | Excluded (condition, source read) | Decision | Pending (candidate at) |
+| --- | --- | --- | --- | --- | --- |
+| Antigravity CLI | `1.5.25` | 1.5.26 (12-08T03:52Z), 1.5.27 (12-09T00:07Z), 1.5.28 (12-10T07:34Z), 1.5.29 (12-11T06:57Z), 1.5.30 (12-12T08:02Z), 1.5.31 (12-15T01:51Z), 1.5.32 (12-16T06:48Z), 1.6.0 (12-17T16:26Z), 1.6.1 (12-18T21:59Z); GitHub `published_at` of `google-antigravity/antigravity-cli`, later than the 1.6.1 artifact `Last-Modified` (12-18T18:10Z). Both update manifests name 1.6.1 | 1.5.26 to 1.6.0: superseded by 1.6.1, which fixes headless modes (`-p`, `agy models`, `agy agents`, `agy usage`) that opened `/dev/tty` and started `tmux` for terminal probes. `CHANGELOG.md` read from 1.5.26 to 1.6.1 | admit `1.6.1` | none |
+
+- **Review:** 1.6.1 is the newest release and is 37 hours old at the check.
+  Its other changes concern plugins, MCP OAuth, the `--hub` Web UI, `agy acp`
+  and `agy server`, terminal progress reports and `read_file` defaults. The
+  wrapper uses none of the Web UI or server modes, and publishes no port.
+- **Artifacts:** both Linux archives come from the official update manifests
+  (`1.6.1-5833254750781440`). Their SHA-512 values match the manifests, and
+  each archive is byte-identical to the matching GitHub release asset. The
+  `1.5.25` `arm64` archive from its pinned URL still matches the previous pin.
+- **Static inventory:** the host scan of the `arm64` binaries finds the seven
+  `google-account` hosts and `generativelanguage.googleapis.com` in both
+  versions. 1.6.1 adds `admob.googleapis.com/mcp`,
+  `notebook.googleapis.com/mcp` and `mcp.figma.com/mcp`, which are built-in MCP
+  server URLs, and a placeholder issue link; it drops
+  `paydeveloper.googleapis.com`. The new hosts stay denied in every profile,
+  and the policy revision stays `antigravity-2026-12-07-v1`.
+- **Spec lines edited in place** (`openspec/specs/network-egress/spec.md`,
+  "Measured Google account hosts" and "Profile-scoped telemetry exception"):
+  the version in "For `agy` 1.6.1, `google-account` SHALL allow", the
+  measurement sentence ("static inventory on 1.6.1 and 1.5.25, and by
+  operator-run authenticated sessions"), the eligibility scenario, the
+  exception sentence and the telemetry scenario. The hosts are unchanged.
+- **Other edits:** `Containerfile` (version, both URLs and SHA-512 values),
+  `tested.cli` in `agent/policies/default.json`, the `Containerfile` and profile
+  rows of `docs/network-contract.md` (which also corrects the stale policy
+  revision), a pointer from "Updating pinned image inputs" in
+  `docs/antigravity.md` to the admission policy, and the `CHANGELOG.md` entry.
+
+Session checks (Linux `aarch64`, Python 3.11.2, session engine Podman 6.2.0):
+
+- **Image build:** `podman build --pull=never` from the pinned
+  `node:22-bookworm-slim` base built image `777a6ca884c5` from the pin
+  commit's `Containerfile`. In a container with no network, a read-only root,
+  all capabilities dropped and user 1000, `agy --version` printed `1.6.1`;
+  `openspec` is absent and Node.js is v22.24.0.
+- **Host unit tests:** `test_image_pins`, `test_agent_profile`,
+  `test_network_policy`, `test_alignment`, `test_reference_copy`,
+  `test_release_packaging` and `test_setup_wrapper` ran 133 tests: 132 passed.
+  `test_mirror_questionnaire_requires_acknowledgement_and_skips_authentication`
+  failed with `AF_UNIX path too long`, from the session's long scratch path.
+- **`tests.test_wrapper`** in `localhost/docgen:1.0.0`, because the session host
+  denies Unix sockets: the first run failed all 13 tests because its scratch
+  directory was world-writable, a defect of the run script. With a private
+  directory on the workspace mount, 12 passed and
+  `test_qualification_probe_receives_no_agent_arguments` failed, because the
+  guest cache refuses the `virtiofs` workspace. With the directory on the
+  container's native storage, all 13 passed.
+- **Unavailable in the session:**
+  `test_mirror_questionnaire_requires_acknowledgement_and_skips_authentication`.
+  In `localhost/docgen:1.0.0` as user 1000, setup stops at the platform gate
+  ("the engine must match the native Linux x86_64 or aarch64 architecture"),
+  and `main` at `b4dbad0` fails the same way there. The runner modes need a
+  protected installation, the guard and more than two containers.
+- **Other checks:** packaging dry-run with `--verify-archives` at the pin
+  commit `400c3ce` (91 files, identical trees); `git diff --check`; the
+  `hull-core` legacy-name check; `privacy.py check --ref antigravity-1.6.1`.
+  All passed.
+
+Follow-up after closure:
+
+- On each host, rebuild with `HULL_COBALT_MAINTENANCE=1 --hull-build` and
+  rerun `--hull-setup`, because the runtime image identity changes.
+- `test_mirror_questionnaire_requires_acknowledgement_and_skips_authentication`
+  and the runner modes `--wrapper`, `--setup-runtime`, `--qualification`,
+  `--network` and the default mode, through `tools/adoption-run.sh` after the
+  next product release.
+- A `google-account` session with a real account, and the Gemini API key
+  profile, separately authorized by the operator.
+
 ## Adoption of `hull-ref-20`: 2026-12-19
 
 **Adopted.** `hull-core` tag `hull-ref-20`, commit `1c2859840711160633d319274258df359e025ba0`, from `hull-ref-19`. `tools/propagate.py` copied 15 shared files: `.github/scripts/package_release.py`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `launcher/engine/Containerfile`, `network/Containerfile`, `network/README.md`, `network/control.py`, `network/guard-build.Containerfile`, `tests/test_alignment.py`, `tests/test_guard.py`, `tests/test_launcher.py`, `tests/test_platform.py`, `tests/test_release_packaging.py`, `tests/test_setup.py` and `.github/scripts/privacy.py`. The privacy gate `.github/scripts/privacy.py` is new in this wrapper. The `tests/test_reference_copy.py` manifest moved to the tag, `README.md` was re-rendered from `hull-core`'s templates, and the tag references in `AGENTS.md`, `docs/setup.md` and `docs/network-contract.md` moved to `hull-ref-20`. The 39 commit-pinned record links of `docs/network-contract.md` were kept unchanged.

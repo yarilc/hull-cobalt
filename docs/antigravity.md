@@ -189,6 +189,9 @@ bit-for-bit reproducible.
 
 ### Updating pinned image inputs
 
+Move a pin only to a release that the family update admission policy admits
+(`hull-core` `docs/propagation.md`, "Updating pinned upstream inputs").
+
 1. Read `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json`
    and `linux_arm64.json` for the new release.
 2. Record `AGY_VERSION`, both `AGY_URL_*` values and both `AGY_SHA512_*` values,
