@@ -1,5 +1,16 @@
 # Validation record
 
+## Reference changelog entries for v1.2.0 (2026-12-20)
+
+A maintenance update before step 3 of the product release (`hull-core`
+`docs/release-cycles.md`). This wrapper shipped `hull-ref-15` in `v1.1.0` and
+adopted `hull-ref-16` to `hull-ref-20` without changelog entries. The
+`## [Unreleased]` section now carries the reference's unreleased entries, as
+completed in `hull-core` ("Changelog completion for v1.2.0"), with the
+reference's variable prefix replaced by this wrapper's. An adoption line names
+the reference range, and this wrapper's own entries stay in place.
+`git diff --check` passed.
+
 ## Antigravity CLI update (2026-12-20)
 
 An update check at 2026-12-20T11:05Z, under the admission policy in `hull-core`
