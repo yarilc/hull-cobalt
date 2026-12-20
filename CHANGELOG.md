@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Pin Antigravity CLI `1.6.1` from the official update manifests, admitted at
+  the 2026-12-20 update check (previously `1.5.25`). The provider hosts and the
+  policy revision are unchanged.
+
 ## [1.1.0]
 
 ### Added
