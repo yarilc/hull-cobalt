@@ -1,6 +1,6 @@
 # Image inputs are pinned. Update them only through the maintenance procedure in
 # README.md ("Updating pinned image inputs") and record the result in docs/validation.md.
-FROM docker.io/library/node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+FROM docker.io/library/node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 # Official agy release artifacts and SHA-512 values, as listed on 2026-12-07 by
 # https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_<arch>.json
