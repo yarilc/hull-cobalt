@@ -1,5 +1,40 @@
 # Validation record
 
+## Node.js 24 runtime base (2026-12-20)
+
+This wrapper's part of the `hull-core` planned change
+`migrate-hull-runtime-node24`, shipped in product release `v1.2.0`. The
+admission, the Node.js 22 to 24 notes and the CLI engine constraints are in
+`hull-core` `docs/validation.md`, "Change `migrate-hull-runtime-node24`".
+The `hull-core` recheck at 2026-12-20T23:19Z admitted the Node.js 24 index
+below: Docker Hub still served it, with no push after 2026-12-19T08:40:29Z,
+and nodejs.org listed no Node.js 24.x newer than v24.24.0. The wrapper keeps
+`hull-ref-20`.
+
+- **Change:** the root `Containerfile` `FROM` line moves from
+  `node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070`
+  to
+  `node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202`,
+  the digest `hull-core` pins. Also edited: `Containerfile`, the base image in step 2 of "Updating pinned image inputs" in `docs/antigravity.md`, `agent/policies/default.json` `tested.node` (`24 (image base; agy is a native Go binary)`), and the requirement "Runtime image inputs are pinned" of `openspec/specs/runtime-image/spec.md`, whose text names `node:24-bookworm-slim`. `CHANGELOG.md`
+  names the previous and new lines. No other pin changes.
+- **Image:** `podman build --pull=never` on the session's aarch64 engine
+  passed, with the Debian packages fetched over verified HTTPS. In the
+  image (`53e25a772df1`): Node.js v24.24.0, npm 11.21.3, Debian 12.15,
+  `libc6` 2.36-9+deb12u15, no `openspec`; `agy --version` printed `1.6.1`.
+- **Unit tests on the session host** (`HULL_TEST_TMPDIR` on the workspace
+  mount): `test_image_pins`, `test_agent_profile`, `test_network_policy`,
+  `test_alignment` and `test_reference_copy` ran 90 tests, OK.
+  `legacy-names.py` of `hull-core` and `git diff --check` passed.
+- **`test_wrapper`** in `localhost/docgen:1.0.0`, because the session host
+  denies Unix sockets: 13 tests, OK.
+- **Unavailable in the session:** the runner modes of the adoption checklist
+  (`--setup-runtime`, `--qualification`, `--wrapper`,
+  `-k SessionEngineTests` and `--network`), the session engine and guard
+  toolchain images they use, and a maintenance rebuild through the wrapper,
+  because the session's Podman service is reached over TCP and the launcher
+  accepts only a same-host Unix launch service; the amd64 image. They move to
+  the host runs of product release `v1.2.0`.
+
 ## Reference changelog entries for v1.2.0 (2026-12-20)
 
 A maintenance update before step 3 of the product release (`hull-core`
