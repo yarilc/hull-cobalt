@@ -47,8 +47,10 @@ class WrapperTests(unittest.TestCase):
         self.state = self.base / 'isolated'
         self.home = self.base / 'host-home'
         self.library = self.home / '.local/share/hull-toolchains'
+        # The shared launcher tests cover the session container engine; these
+        # checks start without it (always-start-session-engine, design D8).
         self.env = {'PATH': str(self.bin) + ':' + os.environ['PATH'], 'HOME': str(self.home),
-                    'HULL_COBALT_NETWORK': 'unrestricted', 'HULL_COBALT_MAINTENANCE': '1',
+                    'HULL_COBALT_NETWORK': 'unrestricted', 'HULL_COBALT_MAINTENANCE': '1', 'HULL_COBALT_ENGINE': '0',
                     'FAKE_LABEL_HASH': LABEL_HASH, 'FAKE_LOG': str(self.log)}
         fstype = subprocess.run(['findmnt', '-n', '-o', 'FSTYPE', '-T', str(self.base)],
                                 text=True, capture_output=True).stdout.strip()
@@ -218,7 +220,8 @@ class RestrictedTests(WrapperTests):
         return command[len(prefix):]
 
     def restricted_modes(self):
-        return ((self.run_offline, None), (self.run_mirror, '--mirror-only'),
+        # Mirror sessions run the CONNECT frontend beside the mirror (hull-ref-21).
+        return ((self.run_offline, None), (self.run_mirror, '--mirror-with-provider'),
                 (self.run_provider, '--mirror-with-provider'))
 
     def test_restricted_application_is_the_entrypoint(self):

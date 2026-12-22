@@ -157,7 +157,7 @@ The library SHALL generate `toolchains.md` and `index.json`, with a manifest and
 #### Scenario: Images listed for the agent
 
 - **WHEN** the library holds a toolchain with images
-- **THEN** `toolchains.md` lists each image's pinned reference with an example `podman run` command, and states that images are available only in sessions with an engine
+- **THEN** `toolchains.md` lists each image's pinned reference with an example `podman run` command, states that every session has a container engine unless the operator started it without one, in which case `CONTAINER_HOST` is unset, and states that images added during a session are available at once
 
 ### Requirement: Read-only session mount with live updates
 
@@ -356,16 +356,21 @@ The library SHALL keep recipe images in one image store inside it, written only 
 
 ### Requirement: Image removal waits for idle engines
 
-`remove`, or an `add` that replaces a toolchain, SHALL delete images from the store only while no session engine is running. Otherwise it SHALL fail naming the running sessions, and the library SHALL stay unchanged. A change that deletes no image SHALL proceed while engines run.
+`remove`, or an `add` that replaces a toolchain, SHALL delete images from the store only while no session engine reads it. Otherwise it SHALL fail, naming those sessions and stating that every open session of any Hull wrapper reads the store unless it was started without an engine or without the library, so they must all be closed first. The library SHALL stay unchanged. A change that deletes no image SHALL proceed while engines run.
 
 #### Scenario: Remove while a session engine runs
 
-- **WHEN** the operator removes an image toolchain while a session with an engine is running
-- **THEN** the command fails naming that session, and the toolchain and its images remain
+- **WHEN** the operator removes an image toolchain while a session with an engine that reads the store is running
+- **THEN** the command fails naming that session, states that every open session must be closed before images can be deleted, and states that the library is unchanged
+- **AND** the toolchain and its images remain
 
 #### Scenario: Remove with no engine running
 
 - **WHEN** the operator removes an image toolchain and no session engine is running
+- **THEN** the toolchain and the images no other toolchain lists are deleted, and the index is regenerated
+
+#### Scenario: Engines that do not read the store
+- **WHEN** the operator removes an image toolchain and the only open sessions were started with `HULL_COBALT_ENGINE=0` or `HULL_COBALT_TOOLCHAINS=0`
 - **THEN** the toolchain and the images no other toolchain lists are deleted, and the index is regenerated
 
 #### Scenario: Add while a session engine runs
