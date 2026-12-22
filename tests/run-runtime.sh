@@ -38,6 +38,7 @@ shift
 if [[ "${CONTAINER_HOST:-}" == tcp://127.0.0.1:2375 ]]; then
     # The session engine also serves its API on its own Unix socket.
     host_socket=/run/user/1000/podman/podman.sock
+    selinux=$(podman info --format '{{.Host.Security.SELinuxEnabled}}')
 else
     socket=''
     if [[ "${CONTAINER_HOST:-}" == unix:///?* ]]; then
@@ -45,6 +46,7 @@ else
     fi
     socket=${socket:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock}
     response=$(podman --remote --url "unix://$socket" info --format '{{.Host.Security.Rootless}}{{"\n"}}{{.Host.RemoteSocket.Path}}')
+    selinux=$(podman --remote --url "unix://$socket" info --format '{{.Host.Security.SELinuxEnabled}}')
     [[ "$response" == true$'\n'* && "$response" != *$'\r'* ]] || { printf 'An accessible rootless Unix service is required\n' >&2; exit 1; }
     host_socket=${response#*$'\n'}
     host_socket=${host_socket#unix://}
@@ -62,13 +64,19 @@ cleanup() {
 trap cleanup EXIT
 volume=$(podman volume create)
 native_root=$(podman volume inspect --format '{{.Mountpoint}}' "$volume")
+# The runner needs the engine socket. Containers it starts keep their labels.
+runner_security=()
+[[ "$selinux" != true ]] || runner_security+=(--security-opt label=disable)
+sample_environment=()
+[[ -z "${HULL_TEST_ENGINE_SAMPLE:-}" ]] || sample_environment=(--env "HULL_TEST_ENGINE_SAMPLE=$HULL_TEST_ENGINE_SAMPLE")
 podman run --rm --interactive --userns=keep-id --user "$(id -u):$(id -g)" \
+    "${runner_security[@]}" \
     --volume "$root:$root:$project_mode" --volume "$native_root:$native_root:rw" \
     --volume "$host_socket:/run/podman/podman.sock:rw" --workdir "$root" \
     --env CONTAINER_HOST=unix:///run/podman/podman.sock \
     --env HULL_RUNTIME_TESTS=1 --env HULL_RUNTIME_TESTS=1 \
     --env "HULL_TEST_STATE_ROOT=$native_root" \
-    --env "HULL_TEST_STATE_ROOT=$native_root" "${guard_environment[@]}" \
+    --env "HULL_TEST_STATE_ROOT=$native_root" "${guard_environment[@]}" "${sample_environment[@]}" \
     --env "HULL_COBALT_IMAGE=$image" --env HOME=/tmp \
     --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777 \
     --mount type=tmpfs,destination=/hull-test-tmp,tmpfs-mode=0700,U=true,tmpfs-size=1g \
