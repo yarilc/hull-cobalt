@@ -65,3 +65,109 @@ The wrapper SHALL forward `GEMINI_API_KEY` only if present in the caller's envir
 #### Scenario: Key withheld by mode
 - **WHEN** the caller exports `GEMINI_API_KEY` in provider mode with `google-account` (also when `HULL_COBALT_ENV_VARS` lists it), or in offline or unrestricted mode without listing it
 - **THEN** the key does not reach the container
+
+### Requirement: Antigravity tools under the outer boundary
+The `agy` TUI, its headless mode, tools, language server, subagents and its Bubblewrap terminal sandbox SHALL run under the guard, with or without `HULL_COBALT_YOLO`. Their communication SHALL be limited to own-loopback TCP, pipes and connected socket pairs. A component needing a named Unix socket, a D-Bus bus, a host service or an unapproved endpoint SHALL fail with documented guidance; the guard SHALL NOT be weakened for it.
+
+#### Scenario: Interactive session in a restricted mode
+- **WHEN** the `agy` TUI starts in a PTY in offline or provider mode and quits
+- **THEN** the interface renders and exits cleanly
+
+#### Scenario: Native terminal sandbox under the guard
+- **WHEN** `agy` runs a command through its Bubblewrap terminal sandbox in a restricted mode
+- **THEN** the command either runs with both outer enforcement layers still active, or the sandbox fails and the outcome is documented
+- **AND** no capability, namespace permission or seccomp relaxation is added
+
+#### Scenario: Component needs an unavailable transport
+- **WHEN** an extension, MCP server, remote connector, plugin install or tool requires a named Unix socket, a host service or an unapproved remote host
+- **THEN** that component fails while the session and its outer restrictions stay unchanged
+- **AND** the README and the validation record name the affected workflows
+
+### Requirement: Separate Google account and Gemini API profiles
+Provider mode SHALL require a named protected profile that describes the upstream service rather than the model brand. The base profiles SHALL be:
+- `google-account`, allowing only the account hosts that `agy` uses after sign-in, each on port 443;
+- `gemini-api`, allowing `generativelanguage.googleapis.com:443`.
+
+Hosts SHALL be measured on the pinned `agy` version. Wildcards such as `*.googleapis.com` or `*.google.com`, and shared cloud storage, SHALL NOT be used.
+
+#### Scenario: API profile
+- **WHEN** `gemini-api` is selected
+- **THEN** only `generativelanguage.googleapis.com:443` is reachable, and the account hosts, telemetry, update checks and unrelated feature hosts are denied
+
+#### Scenario: Account profile
+- **WHEN** `google-account` is selected
+- **THEN** only its measured hosts are reachable, and `generativelanguage.googleapis.com`, update hosts and the sandbox Cloud Code variants are denied
+
+#### Scenario: Profile inventory is dated
+- **WHEN** a profile is shipped
+- **THEN** the policy records the `agy` version, the source documentation date and the measured hosts
+
+#### Scenario: Credential follows the profile
+- **WHEN** a provider session uses `google-account` and the host sets `GEMINI_API_KEY`
+- **THEN** the key is not passed to the container
+- **AND** a `gemini-api` session receives `GEMINI_API_KEY` by name, and offline sessions receive no credential from the wrapper
+
+### Requirement: Other upstreams need named profiles
+Vertex AI, enterprise and custom Gemini endpoints, ADC, other model providers and gateways SHALL need separately named, operator-approved profiles. Writable `settings.json`, session `--settings` JSON, `modelProvider` selection, available keys and extensions SHALL NOT add hosts.
+
+#### Scenario: Configuration names another upstream
+- **WHEN** settings or an extension configure a provider, base URL or endpoint outside the selected profile
+- **THEN** requests to it are denied and no host is added to the session policy
+
+#### Scenario: Provider selection differs from the profile
+- **WHEN** `modelProvider: gemini` is selected while the session runs `google-account`, or account sign-in is attempted under `gemini-api`
+- **THEN** the requests outside the profile are denied and no direct fallback occurs
+
+#### Scenario: Account sign-in uses the host browser
+- **WHEN** a user signs in with a Google account in a restricted session
+- **THEN** the URL is opened in a host browser and the code is entered in the terminal
+- **AND** no port is published, no host-network exception is added and `accounts.google.com` gets no container rule
+
+### Requirement: Measured Google account hosts
+For `agy` 1.6.1, `google-account` SHALL allow exactly these hosts on port 443:
+- `oauth2.googleapis.com`;
+- `cloudcode-pa.googleapis.com`;
+- `daily-cloudcode-pa.googleapis.com`, the CLI's default Cloud Code endpoint;
+- `www.googleapis.com`;
+- `aicode.googleapis.com`;
+- `www.gstatic.com`;
+- `play.googleapis.com`.
+
+They were measured by static inventory on 1.6.1 and 1.5.25, and by operator-run authenticated sessions. The auto-updater and the sandbox Cloud Code variants SHALL stay denied in every profile.
+
+#### Scenario: Account eligibility check reaches its hosts
+- **WHEN** a signed-in `agy` 1.6.1 session under `google-account` runs its eligibility check (`loadCodeAssist` and user information)
+- **THEN** the proxy admits the connections to the measured account hosts, and the TLS destination binding applies as for the other allowed hosts
+
+#### Scenario: Unmeasured endpoint variants stay denied
+- **WHEN** a `google-account` session connects to `autopush-cloudcode-pa.sandbox.googleapis.com`, `preprod-daily-cloudcode-pa.sandbox.googleapis.com` or the auto-updater
+- **THEN** the proxy denies it, and the sanitized diagnostics name the host as `policy-denied`
+
+### Requirement: Profile-scoped telemetry exception
+A telemetry host MAY be allowed only in a base profile whose operator-run authenticated session measured it together with that profile's required hosts. It SHALL be disclosed as telemetry, and other profiles SHALL keep denying it. On `agy` 1.6.1 the exception applies only to `play.googleapis.com` under `google-account`.
+
+#### Scenario: Telemetry follows the profile
+- **WHEN** `agy` 1.6.1 sends telemetry to `play.googleapis.com`
+- **THEN** it is admitted under `google-account` and denied under `gemini-api`
+- **AND** provider help, README and the network contract state that account-mode telemetry reaches Google
+
+### Requirement: Antigravity session settings from the agent part
+The agent part SHALL make the core run `/usr/local/bin/hull-cobalt-entrypoint` as the restricted application, while unrestricted `agy` sessions use the image entrypoint. Every session SHALL receive `AGY_CLI_DISABLE_AUTO_UPDATE=true` after forwarded and toolchain variables and SHALL have `DBUS_SESSION_BUS_ADDRESS` removed. `HULL_COBALT_YOLO` SHALL add `--dangerously-skip-permissions` before the user's arguments, never in shell mode or the qualification probe. The profile SHALL declare executable temporary storage.
+
+#### Scenario: Restricted application
+- **WHEN** an offline or provider `agy` session starts with `HULL_COBALT_YOLO=1` and the user arguments `-p "a b"`
+- **THEN** the guard runs `/usr/local/bin/hull-cobalt-entrypoint --dangerously-skip-permissions -p "a b"` with `a b` as one argument
+
+#### Scenario: Fixed settings win
+- **WHEN** a toolchain or `HULL_COBALT_ENV_VARS` supplies `AGY_CLI_DISABLE_AUTO_UPDATE=false` or `DBUS_SESSION_BUS_ADDRESS`
+- **THEN** the session has `AGY_CLI_DISABLE_AUTO_UPDATE=true` and no `DBUS_SESSION_BUS_ADDRESS`
+- **AND** the forwarding list skips both names with a notice
+
+### Requirement: Antigravity session settings win over toolchain variables
+
+The Antigravity launcher SHALL pass the default toolchain environment before its own session settings, so that the settings it applies itself keep their effect even when a toolchain names them outside the protected set. These include `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
+
+#### Scenario: Toolchain sets an Antigravity setting
+
+- **WHEN** a default toolchain's index entry sets `AGY_CLI_DISABLE_AUTO_UPDATE=false`, and a session starts
+- **THEN** the session has `AGY_CLI_DISABLE_AUTO_UPDATE=true`

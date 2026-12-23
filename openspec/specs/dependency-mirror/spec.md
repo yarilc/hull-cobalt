@@ -35,7 +35,7 @@ The host SHALL provide `--hull-mirror` `add <profile.json>`, `list`, `remove <na
 
 #### Scenario: Host-backed mirror library survives Podman Machine recreation
 - **WHEN** the operator installs mirror profiles through the macOS or Windows entry, recreates the dedicated `hull` Podman Machine, and runs `--hull-mirror list` or starts a mirror-enabled session after setup
-- **THEN** the profiles stored under `<host_root>/shared/mirrors/` remain available across wrappers without reinstalling them
+- **THEN** the profiles stored under `${HOME}/.config/hull/shared/mirrors/` remain available across wrappers without reinstalling them
 - **AND** concurrent mirror operations on host shares serialize safely without corrupting profile files
 
 #### Scenario: Repository declares a separate package origin
@@ -146,7 +146,7 @@ The mirror SHALL persist complete HTTP 200 artifact responses in a bounded cross
 - **THEN** published entries appear atomically only after complete byte verification, active readers finish streaming safely across concurrent evictions, abandoned partial files are reclaimed without disrupting live writers, and disk usage and entry count remain bounded within the configured limits
 
 #### Scenario: Read-only state mode reuses warm cache without writing
-- **WHEN** `HULL_COBALT_READONLY_STATE=1` is set on a mirror- or provider-mode launch
+- **WHEN** `<P>_READONLY_STATE=1` is set on a mirror- or provider-mode launch
 - **THEN** an existing valid trusted mirror cache is mounted read-only (`/cache:ro`) so warm hits are served without updating timestamps, writing new entries, or running eviction
 - **AND** if the persistent mirror cache directory does not exist, the launcher does not create it and the proxy uses its disposable per-session `/logs/cache` directory
 

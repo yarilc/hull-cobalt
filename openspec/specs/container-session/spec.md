@@ -32,129 +32,6 @@ Ordinary `agy` and shell launches SHALL use the effective `HULL_COBALT_NETWORK`,
 - **THEN** it receives the same setup-required refusal
 - **AND** files in the current directory never admit the launch
 
-### Requirement: Restricted launches require current local qualification
-Before `offline`, `mirror` or `provider` application execution, the wrapper SHALL validate a protected successful report matching the effective launch inputs and current Linux boot. A protected managed launch SHALL run the fixed qualification gate if matching evidence is absent. Outside managed bootstrap, absent evidence SHALL require setup or explicit qualification as applicable. Per-launch enforcement checks remain mandatory.
-
-#### Scenario: Changed environment or artifacts
-- **WHEN** a managed restricted launch has a different eligible boot, engine, code, image, mode, policy or hardening identity
-- **THEN** the bootstrap runs the credential-free gate using the effective identity and starts the application only after it succeeds
-- **AND** the current report identifies what actually passed
-
-#### Scenario: No matching report for a direct manual launch
-- **WHEN** an operator starts a manually prepared restricted installation with no current report outside the managed bootstrap
-- **THEN** startup stops with qualification guidance before application execution
-
-#### Scenario: Missing prerequisites or unsafe evidence
-- **WHEN** required prepared assets are missing or ineligible, the qualification report path is unsafe, or an existing report for the current identity is invalid
-- **THEN** startup fails before application execution with a diagnostic and no unrestricted fallback
-- **AND** bootstrap does not repair permissions or replace unsafe evidence
-
-#### Scenario: Gate fails during bootstrap
-- **WHEN** a managed restricted launch cannot complete all mandatory gate checks for its effective identity
-- **THEN** startup reports the failed qualification, cleans up owned gate resources, and never starts the application
-
-#### Scenario: No restricted session is requested
-- **WHEN** the operator invokes help, a host management command that starts no session, or an unrestricted session
-- **THEN** startup does not run restricted qualification
-
-#### Scenario: Concurrent launches require the same evidence
-- **WHEN** two managed launches need new reusable evidence for the same identity in the same release
-- **THEN** one runs the gate at a time and the other checks for its successful report before running a gate of its own
-
-#### Scenario: Matching evidence
-- **WHEN** a trusted complete report matches the effective restricted workflow and all per-launch enforcement checks pass
-- **THEN** `agy` or the requested shell can start with its existing argument, stdin, terminal and exit-status semantics
-- **AND** a locally qualified combination without recorded full acceptance is visibly identified as not release-measured
-
-#### Scenario: Explicit qualification operation
-- **WHEN** the operator invokes the dedicated qualification operation without a current report
-- **THEN** only the protected gate fixtures run through normal confinement and resource preparation
-- **AND** no supplied application command or writable fixture can execute through the report-check exception
-
-#### Scenario: Default mode is qualified as provider
-- **WHEN** a launch leaves `HULL_COBALT_NETWORK` unset
-- **THEN** the qualification check and every Python helper use `provider`, the mode the launcher resolved from the profile
-
-#### Scenario: Explicit mirror needs mirror qualification
-- **WHEN** a managed launch selects `mirror` and its only current report qualifies another mode
-- **THEN** the fixed gate qualifies mirror mode before Antigravity can start
-- **AND** the session uses the confined mirror and no provider policy or authentication method
-
-### Requirement: Consistent restricted prerequisite decisions
-Restricted startup and qualification SHALL use the same protected platform eligibility rules and diagnostic categories. Malformed or unavailable engine or platform evidence SHALL fail closed. The rules SHALL keep launch endpoint verification and SHALL NOT reject SELinux or AppArmor merely for being enabled.
-
-#### Scenario: Qualification and startup receive the same evidence
-- **WHEN** qualification and direct restricted startup inspect equivalent host and engine evidence
-- **THEN** they agree on eligibility and identify the same failed prerequisite
-
-### Requirement: Qualification binds agent hardening settings
-The qualification identity of a restricted installation SHALL include:
-- the agent capability and no-new-privileges settings.
-- the selected memory, CPU and process budgets.
-- the set of agent and proxy budgets actually enforced, as determined by the controllers the engine delegates.
-- the mechanism enforcing each agent and proxy process budget: cgroup controller, process rlimit, or none.
-- the session lifetime setting.
-
-Different effective settings SHALL require new qualification evidence before application execution.
-
-#### Scenario: Budget changed after qualification
-- **WHEN** a restricted installation was qualified with default budgets and the operator launches with `HULL_COBALT_PIDS_LIMIT=1024`
-- **THEN** the managed bootstrap qualifies the effective 1024-process budget before the application starts
-
-#### Scenario: Matching settings
-- **WHEN** the operator qualifies and launches with the same budgets and lifetime
-- **THEN** the qualification check accepts the report
-
-#### Scenario: Controller delegation changed after qualification
-- **WHEN** an installation was qualified while `cpu` was not delegated and the engine later delegates `cpu`
-- **THEN** the previous report does not qualify the new enforcement configuration and startup requires a new successful gate
-
-#### Scenario: Process budget mechanism changed after qualification
-- **WHEN** an installation was qualified with the agent process budget on the process rlimit fallback and the engine later delegates `pids`
-- **THEN** the previous report does not qualify the new enforcement configuration and startup requires a new successful gate
-
-### Requirement: Unenforced budgets are announced
-Each launch SHALL print one notice per unenforced agent or proxy budget, naming the budget, its container and the reason: the missing cgroup controller, or a cgroup manager that applies no cgroup limits. A process budget enforced through the process rlimit fallback SHALL get one notice naming the budget, its container and the rlimit mechanism instead. Notices SHALL NOT ask for confirmation. When every budget is enforced by its cgroup controller, no notice SHALL be printed.
-
-#### Scenario: CPU controller missing
-- **WHEN** a session starts on an engine delegating only `memory` and `pids`
-- **THEN** stderr shows a notice that the agent CPU budget is not enforced because the `cpu` controller is not delegated to the rootless engine
-- **AND** the session starts without waiting for input
-
-#### Scenario: All controllers delegated
-- **WHEN** the engine delegates `cpu`, `memory` and `pids`
-- **THEN** no budget notice is printed
-
-#### Scenario: Engine with the cgroupfs manager
-- **WHEN** a session starts on a rootless engine with the `cgroupfs` cgroup manager that reports `cpu`, `memory` and `pids`
-- **THEN** stderr shows notices that the agent memory and CPU budgets are not enforced because the rootless engine uses the `cgroupfs` cgroup manager, which applies no cgroup limits
-- **AND** the process budget notice names the process rlimit fallback, or the reason it was not applied
-
-#### Scenario: Process budget on the rlimit fallback
-- **WHEN** a session starts on an engine delegating `cpu` and `memory` but not `pids`, on a host that counts the process rlimit per container
-- **THEN** stderr shows a notice that the agent process budget is enforced through the process rlimit because the `pids` controller is not delegated
-- **AND** the notice states that the limit counts the session user's tasks, threads included
-- **AND** no notice reports the agent process budget as unenforced
-
-#### Scenario: Process rlimit fallback not applied
-- **WHEN** a session starts without the `pids` controller on a host where per-container counting is not established
-- **THEN** stderr shows a notice that the agent process budget is not enforced, naming the missing `pids` controller and why the rlimit fallback was not applied
-
-### Requirement: Extra variables forwarded by name
-`HULL_COBALT_ENV_VARS` SHALL list host variable names, separated by whitespace, to forward into the session by name, never by value. An invalid name SHALL stop the launch before any engine or state operation. Unset or empty variables SHALL NOT be forwarded. Reserved names SHALL be skipped with one notice each.
-
-#### Scenario: Listed variable reaches the session
-- **WHEN** `HULL_COBALT_ENV_VARS="GH_TOKEN"` is set and `GH_TOKEN` has a value
-- **THEN** the session receives `GH_TOKEN` by name and the value is absent from engine arguments
-
-#### Scenario: Names reserved by mode
-- **WHEN** the list names a variable the launcher or agent part sets, a proxy or CA setting in a restricted mode, or `GEMINI_API_KEY` in a provider session using the `google-account` profile
-- **THEN** that name is skipped with a notice and the session starts
-
-#### Scenario: Invalid name
-- **WHEN** the list contains a name such as `1BAD`
-- **THEN** the launch stops before any engine query
-
 ### Requirement: Session environment is fixed by the launcher
 Every `agy` and shell session SHALL receive `TERM`, `COLORTERM`, `LANG` and `LC_ALL` when the host sets them, and SHALL set `USER` to the caller's name and `EDITOR` and `VISUAL` to `nano`. Unrestricted sessions SHALL also forward the host proxy variables in both cases. Restricted sessions SHALL NOT forward proxy variables. No session SHALL receive a credential except as the network-egress credential rules allow.
 
@@ -239,35 +116,6 @@ Help and `docs/linux.md` SHALL explain that Unix launch endpoints require an abs
 - **WHEN** a user reads the connection and verification guidance
 - **THEN** they find the endpoint constraint, the record format, normal terminator policy, and rejection of additional records
 
-### Requirement: Leftover delegation opt-in is refused
-
-An exact `HULL_COBALT_PODMAN=1` in the launch environment SHALL stop every session launch and build-only operation, in every network mode, before any engine query or image operation. After network-mode and setup admission, the diagnostic SHALL state that host Podman delegation was removed. It SHALL direct the operator to add needed images as toolchains and to unset the variable. Other values of the variable, and the former socket override, SHALL be ignored.
-
-#### Scenario: Unrestricted launch with the old opt-in
-
-- **WHEN** an operator starts an unrestricted session with `HULL_COBALT_PODMAN=1`
-- **THEN** the wrapper exits nonzero before querying an engine, names the variable, and points to image toolchains and `docs/toolchains.md`
-
-#### Scenario: Configured restricted launch
-
-- **WHEN** an offline or provider launch supplies the required configuration and sets `HULL_COBALT_PODMAN=1`
-- **THEN** the migration diagnostic appears before any engine query or state creation
-
-#### Scenario: Restricted setup required
-
-- **WHEN** a restricted launch sets the old opt-in and lacks its protected installation
-- **THEN** setup guidance appears before any engine query or state creation
-
-#### Scenario: Other values
-
-- **WHEN** `HULL_COBALT_PODMAN` is empty or `0`, or `HULL_COBALT_PODMAN_SOCKET` is set
-- **THEN** the launch proceeds as if the variables were unset, and no Podman socket is mounted
-
-#### Scenario: Help and toolchain commands
-
-- **WHEN** `--hull-help` or `--hull-toolchain list` runs with `HULL_COBALT_PODMAN=1`
-- **THEN** the command succeeds unchanged
-
 ### Requirement: Case-insensitive YOLO environment values
 
 The wrapper SHALL parse `HULL_COBALT_YOLO` case-insensitively. Values `1`, `true`, and `yes` SHALL enable wrapper-added YOLO. Unset, empty, `0`, `false`, and `no` SHALL disable it. Other values SHALL fail before image operations or startup. Shell mode SHALL validate the value without adding agy arguments. Help and README SHALL document the accepted values, their effect on agy and the separate session isolation boundary.
@@ -304,3 +152,52 @@ The wrapper SHALL parse `HULL_COBALT_YOLO` case-insensitively. Values `1`, `true
 
 - **WHEN** the caller supplies a native permission flag with wrapper-added YOLO disabled
 - **THEN** agy receives that flag unchanged and persistent settings retain their existing behavior
+
+### Requirement: Official CLI and compatible Linux runtime
+The image SHALL distribute the official Google `agy` CLI for Linux amd64 and arm64 on a base compatible with Google requirements. Each architecture SHALL be installed from a recorded immutable release artifact URL. The artifact SHALL be verified against its recorded SHA-512 before installation. The image SHALL record the installed version.
+
+#### Scenario: Build for a supported architecture
+- **WHEN** the image is built for amd64 or arm64
+- **THEN** the binary comes from that architecture's recorded artifact, matches its recorded SHA-512, matches the architecture, and `agy --version` reports the recorded version as a non-root user
+
+#### Scenario: Checksum mismatch
+- **WHEN** the downloaded artifact does not match its recorded SHA-512
+- **THEN** the build fails without installing the binary
+
+#### Scenario: Unsupported architecture
+- **WHEN** an architecture without a recorded artifact is requested
+- **THEN** the build fails with an explicit diagnosis without installing an incompatible binary
+
+### Requirement: Complete documented toolset
+The image SHALL include Google installation and runtime dependencies applicable to the CLI, Bash, Git, Python 3, OpenSSL, Bubblewrap, the Podman client, and documented search, editing, archive, and diagnostic tools. It SHALL NOT include OpenSpec, a D-Bus daemon, GNOME keyring or libsecret tools.
+
+#### Scenario: Dependency inventory
+- **WHEN** image verification runs under a non-root identity
+- **THEN** the declared tools are available, required dynamic libraries are resolvable, `dbus-daemon` and `gnome-keyring-daemon` are absent, and the README distinguishes Google requirements from additional project tools
+
+### Requirement: Image managed upgrades
+The image SHALL disable automatic `agy` updates during sessions. Updates SHALL happen only by changing the recorded inputs and rebuilding the image explicitly. A rebuild after an input change SHALL download the changed artifacts again and verify their checksums; an explicit rebuild without input changes MAY reuse cached layers.
+
+#### Scenario: Session on a read only root filesystem
+- **WHEN** an ordinary session starts
+- **THEN** `agy` uses the image binary without attempting to replace it and writes state or caches only to the designated paths
+
+#### Scenario: Refresh requested
+- **WHEN** `--hull-build` is requested after the recorded version or checksum changed
+- **THEN** the build downloads the recorded artifacts again, verifies their checksums and labels the image with the new build-inputs hash
+- **AND** the installed version equals the recorded version rather than the latest published release
+
+### Requirement: Release artifact download honors the opt-in host CA
+The recipe's download of the recorded agy release artifact SHALL verify TLS against the image's CA certificates plus the operator's selected CA bundle only when host CA trust is enabled, supplied as the same optional `build-ca` build secret. The artifact SHALL still be verified against its recorded SHA-512. Neither bundle SHALL remain in the image.
+
+#### Scenario: TLS-intercepting network with host CA trust
+- **WHEN** the runtime image is built with host CA trust enabled and a bundle that includes the network's interception CA
+- **THEN** the artifact download verifies against that bundle, the SHA-512 check passes and the build completes
+
+#### Scenario: Host CA trust disabled
+- **WHEN** the runtime image is built without host CA trust
+- **THEN** the download verifies only against the image's CA certificates
+
+#### Scenario: Tampered artifact
+- **WHEN** the downloaded artifact does not match the recorded SHA-512
+- **THEN** the build fails, whatever CA bundle was used
