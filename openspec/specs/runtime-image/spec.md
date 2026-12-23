@@ -183,5 +183,5 @@ The runtime image selection SHALL continue to apply to the agy or shell containe
 
 #### Scenario: Required engine image is missing
 
-- **WHEN** the toolchain library contains images and the configured or default engine image is missing
-- **THEN** the launch stops with guidance to rerun setup or disable the library, before the application starts
+- **WHEN** a session starts without `HULL_COBALT_ENGINE=0` and the configured or default engine image is missing
+- **THEN** the launch stops with guidance to rerun setup or set `HULL_COBALT_ENGINE=0`, before the application starts
