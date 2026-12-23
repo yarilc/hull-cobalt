@@ -41,7 +41,7 @@ The wrapper SHALL accept `HULL_COBALT_NETWORK=offline|mirror|provider|unrestrict
 #### Scenario: Unrestricted keeps current behavior
 
 - **WHEN** an operator selects `unrestricted`
-- **THEN** the session has direct networking and the common launcher hardening, and gets a private engine if the mounted library holds images
+- **THEN** the session has direct networking and the common launcher hardening, and gets a private engine unless `HULL_COBALT_ENGINE=0`
 
 #### Scenario: Unrestricted without a toolchain library
 

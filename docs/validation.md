@@ -1,5 +1,39 @@
 # Validation record
 
+## Stale engine wording (2026-12-23)
+
+The [`hull-ref-21` adoption](#adoption-of-hull-ref-21-2026-12-22) of the reference found text that still tied the session engine to the images of the toolchain library. A search of the family's current documents and specs by this update found the rest. Since `always-start-session-engine`, every session starts the engine unless `HULL_COBALT_ENGINE=0`. This maintenance update corrects:
+
+- `AGENTS.md`: the toolchain library bullet said that the engine starts only for an enabled library with images.
+- `docs/setup.md`: the engine paragraph of the toolchain section said that new sessions receive the engine when their enabled library contains images.
+- `docs/setup.md`: the sentence on sessions before the one-time image store rebuild. They start their engine without the library's image store and warn, as the scenario "Store written for fuse-overlayfs" of `session-container-engine` states, instead of starting without an engine.
+
+`CHANGELOG.md` gains a `Fixed` entry under `[Unreleased]` for the setup guide.
+
+The adoption applied the `always-start-session-engine` deltas to `session-container-engine`, but scenarios of this wrapper's own specs still tied the engine, or the absence of `CONTAINER_HOST`, to library images. They now follow the adopted requirement "Engine in every session". The edits are made in place in the main specs, as rule D4 of `define-two-cycle-process` applies adoption deltas. Changed lines:
+
+- `openspec/specs/network-egress/spec.md` line 44, scenario "Unrestricted keeps current behavior": the session gets a private engine unless `HULL_COBALT_ENGINE=0`, instead of "if the mounted library holds images".
+- `openspec/specs/runtime-image/spec.md` lines 186 and 187, scenario "Required engine image is missing": the scenario applies to a session started without `HULL_COBALT_ENGINE=0`, and the guidance names that setting instead of disabling the library, as the launcher's message does.
+- `openspec/specs/container-isolation/spec.md` lines 195 and 197: the scenario "Session without library images" becomes "Session without an engine", for a session started with `HULL_COBALT_ENGINE=0`. Its outcome is unchanged.
+
+No code or test changes. The behavior is the one `hull-ref-21` brought.
+
+A subagent on a cheaper, faster model ran the unit command from a prepared script, with its own scratch directory and one log per wrapper. Its report was checked against the logs. The other checks ran in the working session. None used the container engine.
+
+| Check | Result |
+| --- | --- |
+| Reference `tools/legacy-names.py` on the wrapper, and `git diff --check main HEAD` | Passed. |
+| `render_docs.py --check --target ../hull-cobalt --tag hull-ref-22`, with the renderer of `hull-ref-22` | Passed. The renderer of `hull-core` `main` reports `docs/toolchains.md` as out of date, because `align-nested-task-limit` changed its template after the tag; the next adoption brings it. |
+| `openspec validate --specs` | Passed: 18 items. With `--strict`, 15 items fail on 37 warnings, "Requirement text is very long (>500 characters)", the same as on `main`; the changed scenarios add or remove none. |
+| `HULL_TEST_TMPDIR=<scratch directory> python3 -B -m unittest -v tests.test_reference_copy tests.test_alignment tests.test_agent_profile tests.test_release_packaging`: the host unit modules of the adoption checklist, and the changelog tests | Passed: 92 tests, none skipped. |
+| `privacy.py staged` before each commit, and `privacy.py check --ref refs/heads/fix-stale-engine-wording` | Passed. |
+
+No runner mode or other check covers these files, so none is unavailable.
+
+### Follow-up after closure
+
+- Check hosted CI after the operator pushes `main`.
+
 ## Adoption of `hull-ref-22`: 2026-12-23
 
 **Adopted.** `hull-core` tag `hull-ref-22`, commit `439f7409ac242912037f36332bb44010534fdf12`, from `hull-ref-21`. `tools/propagate.py` copied three changed shared files, with none added or removed: `tests/guard_runtime_fixture.py`, `tests/test_session.py` and `tests/test_setup.py`. The `tests/test_reference_copy.py` manifest moved to the tag, and the tag and commit moved in `AGENTS.md`, `README.md`, `docs/setup.md` and `docs/network-contract.md`. The plan printed no `review:` or `migration:` line.
