@@ -379,8 +379,8 @@ records its immutable ID. It builds from the digest-pinned base in
 It derives the engine's seccomp profile from the host's default profile.
 The selected engine image and its seccomp profile are bound into restricted
 qualification when the session uses the engine. Register library images with
-`--hull-toolchain add`. New sessions receive the private engine when
-their enabled library contains images. See
+`--hull-toolchain add`. Every new session receives the private engine
+unless `HULL_COBALT_ENGINE=0`. See
 [Container tests](toolchains.md#container-tests--session-container-engine) for the workspace and
 image-store boundaries and systemd prerequisites.
 
@@ -636,10 +636,11 @@ library. Before it prepares anything, setup checks that marker:
   `--hull-toolchain add <recipe.json>`.
 
 Until the store is rebuilt, `--hull-toolchain add`, `restore` and `verify`
-refuse image toolchains, and sessions start without a container engine and
-warn. Rolling back to an earlier release keeps working, because its engine
-reads the new store; its toolchain command marks the store `true` again,
-though, so moving forward afterwards needs the rebuild once more.
+refuse image toolchains, and sessions start their container engine without
+the library's image store and warn. Rolling back to an earlier release keeps
+working, because its engine reads the new store; its toolchain command marks
+the store `true` again, though, so moving forward afterwards needs the rebuild
+once more.
 
 The previous release is retained. For rollback, stop setup updates, take the
 same installation lock, inspect the previous release and its `setup.json`, then

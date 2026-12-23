@@ -58,6 +58,10 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Session engine in the setup guide.** `docs/setup.md` states that every
+  session runs the container engine unless `HULL_COBALT_ENGINE=0`, and that
+  sessions on an image store not yet rebuilt start their engine without the
+  library's images, instead of without an engine.
 - Advanced setup says that shared state exposes no other directory than the
   configuration, instead of a garbled list.
 
