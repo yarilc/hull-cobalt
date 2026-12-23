@@ -128,4 +128,4 @@ More details are in [docs/antigravity.md](docs/antigravity.md):
 
 **Contracts & maintainers:** [Setup reference](docs/setup.md) · [Network contract](docs/network-contract.md) · [Validation record](docs/validation.md)
 
-Shared components and user guides adopted from `hull-core` `hull-ref-21`.
+Shared components and user guides adopted from `hull-core` `hull-ref-22`.
