@@ -5,13 +5,17 @@
 The operator reported that they tested every version of `hull-cobalt` pushed
 to GitHub with a real account, in provider mode, on the Mac and on Windows.
 That covers `v1.2.0` and `main` as pushed on 2026-12-23, both with
-Antigravity 1.6.1. The report names no policy profile, so it does not
-separate the `gemini-api` profile with a real key. At the user's request,
-that check closes with the others.
+Antigravity 1.6.1, under the `google-account` profile.
+
+The `gemini-api` profile stays untested with a real key, because no key is
+available. Its support remains theoretical, as the provider profile table of
+`docs/network-contract.md` states ("real key unverified"). On 2026-12-23 the
+user chose to track no follow-up for it: anyone who has a key can confirm
+the profile in a new record or open a defect.
 
 This resolves the real-account follow-up of
 [Antigravity CLI update (2026-12-20)](#antigravity-cli-update-2026-12-20)
-and the `gemini-api` follow-up of the `hull-ref-1` adoption.
+and closes the `gemini-api` follow-up of the `hull-ref-1` adoption.
 Authenticated checks that older records list as not yet covered stay as
 they are.
 
@@ -288,8 +292,8 @@ Follow-up after closure:
   next product release.
 - A `google-account` session with a real account, and the Gemini API key
   profile, separately authorized by the operator: the account session
-  passed, and the Gemini API key profile closed without a separate report;
-  see "Real-account checks (2026-12-23)" above.
+  passed; the Gemini API key profile stays untested, with no follow-up. See
+  "Real-account checks (2026-12-23)" above.
 
 ## Adoption of `hull-ref-20`: 2026-12-19
 
@@ -724,7 +728,7 @@ The checks ran in a Claude Code session on Linux aarch64 with independent Haiku 
 
 - On WSL or the native Linux host, from `hull-core`: `bash tools/adoption-run.sh ../hull-cobalt sandbox-ref-58 hull-ref-1`: pending.
 - On Apple Silicon, a first `--hull-setup` and a session: passed on 2026-12-06 (see the live session below). The rest of the host-side checklist of `docs/macos.md` is pending: refusal while `podman-machine-default` runs, machine auto-stop after the last session, abrupt-kill recovery, the sizing replacement prompt, host CA trust, and `offline` and `mirror` qualification.
-- The `gemini-api` profile with a real key: closed on 2026-12-23 without a separate report, see "Real-account checks (2026-12-23)" above.
+- The `gemini-api` profile with a real key: untested, because no key is available; since 2026-12-23 no follow-up tracks it. See "Real-account checks (2026-12-23)" above.
 - On Windows PowerShell 5.1, `tools/windows-validate.ps1` from `hull-core` and a first `--hull-install`: pending.
 
 ### Live session after closure (2026-12-06T00:46Z, live verification report written by the Antigravity session itself)
