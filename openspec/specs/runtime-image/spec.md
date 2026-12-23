@@ -2,95 +2,35 @@
 
 ## Purpose
 
-Provide a complete, documented Linux environment for running the official Google Antigravity CLI without installing it on the host.
+The runtime image provides the command-line tools needed by sessions and commands run inside the container.
 
 ## Requirements
 
-### Requirement: Official CLI and compatible Linux runtime
-The image SHALL distribute the official Google `agy` CLI for Linux amd64 and arm64 on a base compatible with Google requirements. Each architecture SHALL be installed from a recorded immutable release artifact URL. The artifact SHALL be verified against its recorded SHA-512 before installation. The image SHALL record the installed version.
-
-#### Scenario: Build for a supported architecture
-- **WHEN** the image is built for amd64 or arm64
-- **THEN** the binary comes from that architecture's recorded artifact, matches its recorded SHA-512, matches the architecture, and `agy --version` reports the recorded version as a non-root user
-
-#### Scenario: Checksum mismatch
-- **WHEN** the downloaded artifact does not match its recorded SHA-512
-- **THEN** the build fails without installing the binary
-
-#### Scenario: Unsupported architecture
-- **WHEN** an architecture without a recorded artifact is requested
-- **THEN** the build fails with an explicit diagnosis without installing an incompatible binary
-
-### Requirement: Complete documented toolset
-The image SHALL include Google installation and runtime dependencies applicable to the CLI, Bash, Git, Python 3, OpenSSL, Bubblewrap, the Podman client, and documented search, editing, archive, and diagnostic tools. It SHALL NOT include OpenSpec, a D-Bus daemon, GNOME keyring or libsecret tools.
-
-#### Scenario: Dependency inventory
-- **WHEN** image verification runs under a non-root identity
-- **THEN** the declared tools are available, required dynamic libraries are resolvable, `dbus-daemon` and `gnome-keyring-daemon` are absent, and the README distinguishes Google requirements from additional project tools
-
-### Requirement: Image managed upgrades
-The image SHALL disable automatic `agy` updates during sessions. Updates SHALL happen only by changing the recorded inputs and rebuilding the image explicitly. A rebuild after an input change SHALL download the changed artifacts again and verify their checksums; an explicit rebuild without input changes MAY reuse cached layers.
-
-#### Scenario: Session on a read only root filesystem
-- **WHEN** an ordinary session starts
-- **THEN** `agy` uses the image binary without attempting to replace it and writes state or caches only to the designated paths
-
-#### Scenario: Refresh requested
-- **WHEN** `--hull-build` is requested after the recorded version or checksum changed
-- **THEN** the build downloads the recorded artifacts again, verifies their checksums and labels the image with the new build-inputs hash
-- **AND** the installed version equals the recorded version rather than the latest published release
-
-### Requirement: Explicit image build inputs
-The image build context SHALL deny local inputs by default and allow only root-level `Containerfile`, `container-entrypoint.sh` and `.containerignore`, plus `network/relay.py` and `network/mux.py`, which the image copies to `/opt/hull-egress/`. The image SHALL NOT contain the guard. New local inputs SHALL require deliberate allowlist changes. The image SHALL carry a `build-inputs-hash` label over `Containerfile`, `.containerignore`, `network/relay.py`, `network/mux.py` and `container-entrypoint.sh`, and a launch SHALL refuse an image whose label does not match. Unknown files, credentials, configuration, and other nested files SHALL remain excluded independently of Git tracking or ignore rules.
-
-#### Scenario: Unknown or sensitive files exist
-- **WHEN** the build context contains unknown files, `.env`, local authentication/configuration, state, or nested directories
-- **THEN** none of those inputs is available to build COPY/ADD operations
-
-#### Scenario: Nested filenames resemble allowed inputs
-- **WHEN** nested directories contain files named `Containerfile`, `container-entrypoint.sh`, `relay.py` or `mux.py` outside `network/`
-- **THEN** those nested files remain excluded
-
-#### Scenario: Required helper copies
-- **WHEN** the image recipe copies its root-level entrypoint and the relay and multiplex modules from the restricted context
-- **THEN** the copies succeed and retain the content needed for the existing runtime and restricted sessions
-
-#### Scenario: Context inventory
-- **WHEN** a real Podman fixture copies all available context inputs into an inspection directory
-- **THEN** the resulting inventory contains exactly the five allowed files and no other local inputs
-
-#### Scenario: Entrypoint change makes the image stale
-- **WHEN** `container-entrypoint.sh` changes after the image was built
-- **THEN** a launch without `--hull-build` stops naming the rebuild command
-
 ### Requirement: Runtime image inputs are pinned
-The image recipe SHALL install the exact Antigravity CLI (`agy`) version recorded by `AGY_VERSION` and the policy's tested CLI and reference the pinned `node:24-bookworm-slim` base by digest. It SHALL install no OpenSpec CLI: `OPENSPEC_VERSION`, the `@fission-ai/openspec` install and the `openspec --version` build check SHALL be absent. No floating tag or version range SHALL select an input, and agy self-update SHALL NOT change the installed version in a session.
+The image recipe SHALL install no OpenSpec CLI and SHALL reference the base image by registry digest, using the same pinned base as the other wrappers, so that default toolchains verified on that base stay shared across the family. Any agent CLI or npm package it installs SHALL come from pinned inputs. No floating tag, `latest` specifier or version range SHALL select an image input.
 
 #### Scenario: Build uses recorded versions
-- **WHEN** the image is built with `--hull-build`
-- **THEN** `agy --version` in the resulting image reports exactly the recorded version, `openspec` is not on its `PATH`, and the base layer comes from the recorded digest
+- **WHEN** the image is built under explicit maintenance authorization
+- **THEN** the base layer comes from the recorded digest
+- **AND** `openspec` is not on the image's `PATH` and every npm package or agent CLI it installs comes from pinned inputs
 
 #### Scenario: Unpinned input is rejected by tests
-- **WHEN** the recipe names a package without an exact version, uses `@latest` or a version range, references the base image without a digest, or installs OpenSpec
-- **THEN** the credential-free unit suite fails and names the violation
-
-### Requirement: Version updates follow explicit maintenance
-The Antigravity notes in `docs/antigravity.md` SHALL describe the update procedure: read each architecture's release manifest, record the new `agy` version, artifact URLs, SHA-512 values and digest, rebuild explicitly with `HULL_COBALT_MAINTENANCE=1` and `--hull-build`, check `agy --version` and that `openspec` is absent, and record tested versions with a date. Sessions SHALL NOT update pinned inputs; OpenSpec updates use the toolchain library's recipe procedure.
-
-#### Scenario: Maintainer updates agy
-- **WHEN** a maintainer follows the documented procedure to move to a new `agy` release
-- **THEN** the procedure requires recorded per-architecture URLs and checksums, an explicit rebuild, a rerun of the checks and a dated validation entry naming the tested versions
-- **AND** the procedure checks that `openspec` is absent from the image and re-measures the Google host inventory before the policy's tested CLI version changes
+- **WHEN** the recipe references the base image without a digest, or installs an unpinned npm package
+- **THEN** the credential-free unit suite fails
 
 ### Requirement: Pinned CLI matches the tested policy version
-The `agy` version pinned in `Containerfile` SHALL equal the CLI version recorded in the protected network policy's tested metadata. A version change SHALL update both in the same change and record the tested version in the validation record.
+When the runtime image pins an agent CLI, its recorded version SHALL equal the CLI version recorded in the protected network policy's tested metadata. A version change SHALL update both in the same change and record the tested version in the validation record.
 
-#### Scenario: Versions diverge
-- **WHEN** the pinned `AGY_VERSION` differs from the policy's tested CLI field
-- **THEN** the credential-free unit suite fails and names both versions
+#### Scenario: Pinned CLI and policy agree
+- **WHEN** the runtime image pins an agent CLI version and the protected policy's `tested.cli` records that version
+- **THEN** the credential-free consistency check passes
+
+#### Scenario: Pinned CLI and policy disagree
+- **WHEN** the image recipe's pinned CLI version differs from the protected policy's `tested.cli`
+- **THEN** the credential-free consistency check fails naming both values
 
 ### Requirement: Restricted sessions use an immutable runtime image identity
-Offline and provider launches SHALL resolve the selected runtime image to its immutable image ID before preparation and SHALL create the agent container from that ID. An unresolvable or malformed identity SHALL stop startup. Unrestricted launches MAY keep using the image name.
+Offline, mirror and provider launches SHALL resolve the selected runtime image to its immutable image ID before preparation and SHALL create the agent container from that ID. An unresolvable or malformed identity SHALL stop startup. Unrestricted launches MAY keep using the image name.
 
 #### Scenario: Image tag moves during a launch
 - **WHEN** the selected tag is rebuilt after a restricted launch has resolved its identity
@@ -101,7 +41,7 @@ Offline and provider launches SHALL resolve the selected runtime image to its im
 - **THEN** startup fails before agent execution
 
 ### Requirement: Proxy image acquisition requires maintenance and a digest
-Provider mode SHALL use the immutable egress proxy image named by `HULL_COBALT_EGRESS_IMAGE`. An absent proxy image SHALL be pulled only with exact `HULL_COBALT_MAINTENANCE=1` and only when the reference is pinned by digest. Otherwise startup SHALL fail with maintenance guidance before agent execution.
+Mirror and provider modes SHALL use the immutable egress proxy image named by `HULL_COBALT_EGRESS_IMAGE`. An absent proxy image SHALL be pulled only with exact `HULL_COBALT_MAINTENANCE=1` and only when the image reference is pinned by digest. Otherwise startup SHALL fail with maintenance guidance before the application executes.
 
 #### Scenario: Proxy image absent without authorization
 - **WHEN** the proxy image is absent and maintenance is not authorized or the reference has no digest
@@ -111,8 +51,8 @@ Provider mode SHALL use the immutable egress proxy image named by `HULL_COBALT_E
 The runtime image recipe SHALL fetch Debian packages only from `https://` sources, with TLS peer verification enabled for every fetch. The build SHALL NOT require outbound port 80 and SHALL NOT fall back to plain HTTP. The built image SHALL keep HTTPS Debian sources.
 
 #### Scenario: Host blocks outbound port 80
-- **WHEN** the runtime image is built under maintenance authorization on a host where outbound TCP 80 is blocked and HTTPS to the Debian and container registries and the agy artifact host is reachable
-- **THEN** the build completes and the image reports the recorded agy version with no OpenSpec installed
+- **WHEN** the runtime image is built under maintenance authorization on a host where outbound TCP 80 is blocked and HTTPS to the Debian and container registries is reachable
+- **THEN** the build completes
 
 #### Scenario: Built image keeps HTTPS sources
 - **WHEN** a user inspects the Debian source configuration inside a container started from the runtime image
@@ -123,7 +63,7 @@ The runtime image recipe SHALL fetch Debian packages only from `https://` source
 - **THEN** the credential-free unit suite fails and names the violation
 
 ### Requirement: Package-source trust bootstrap uses pinned inputs and opt-in host CA
-Before Debian `ca-certificates` is installed, the recipe SHALL verify HTTPS package fetches with roots from the digest-pinned base image, plus the operator's selected CA bundle only when host CA trust is enabled. It SHALL add no image, digest or download input. It SHALL remove the bootstrap bundle in the same build step, and the built image SHALL contain Debian `ca-certificates`. The optional `build-ca` secret SHALL stay available to the pinned agy release artifact download.
+Before Debian `ca-certificates` is installed, the recipe SHALL verify HTTPS package fetches with roots from the digest-pinned base image, plus the operator's selected CA bundle only when host CA trust is enabled. It SHALL add no image, digest or download input. It SHALL remove the bootstrap bundle in the same build step, and the built image SHALL contain Debian `ca-certificates`.
 
 #### Scenario: No bootstrap residue
 - **WHEN** a user lists the bootstrap bundle path inside a container started from the runtime image
@@ -136,52 +76,75 @@ Before Debian `ca-certificates` is installed, the recipe SHALL verify HTTPS pack
 
 #### Scenario: TLS-intercepting network with host CA trust
 - **WHEN** setup or `--hull-build` builds the runtime image with host CA trust enabled and a CA bundle that includes the network's interception CA
-- **THEN** the build receives that bundle only as a build secret, the HTTPS package fetches and the pinned agy artifact download verify against it, and the build completes
+- **THEN** the build receives that bundle only as a build secret, the HTTPS package fetches verify against it, and the build completes
 
 #### Scenario: Host CA bundle is not persisted
 - **WHEN** a user searches a container started from an image built with host CA trust enabled
 - **THEN** neither the bootstrap bundle nor the build secret is present in the image
 
-### Requirement: Image working directory exists in the image
-The runtime image SHALL contain its configured working directory `/workspace` in an image layer, owned by root with mode 755, so that a container started without `--workdir` never makes the engine create or chown it at start.
-
-#### Scenario: Container started without an explicit workdir
-- **WHEN** a qualification gate container starts from the runtime image without `--workdir`
-- **THEN** the engine uses the existing `/workspace` and performs no workdir creation or ownership change
-
-#### Scenario: Host with a large domain UID
-- **WHEN** the caller's UID, for example 31600276, cannot be used for an engine-side chown under `--userns=keep-id`
-- **THEN** qualification containers still start, because no workdir chown is needed
-
-#### Scenario: Recipe regression is rejected by tests
-- **WHEN** the recipe declares `WORKDIR /workspace` without creating `/workspace` in a build step
-- **THEN** the credential-free unit suite fails
-
-### Requirement: Release artifact download honors the opt-in host CA
-The recipe's download of the recorded agy release artifact SHALL verify TLS against the image's CA certificates plus the operator's selected CA bundle only when host CA trust is enabled, supplied as the same optional `build-ca` build secret. The artifact SHALL still be verified against its recorded SHA-512. Neither bundle SHALL remain in the image.
-
-#### Scenario: TLS-intercepting network with host CA trust
-- **WHEN** the runtime image is built with host CA trust enabled and a bundle that includes the network's interception CA
-- **THEN** the artifact download verifies against that bundle, the SHA-512 check passes and the build completes
-
-#### Scenario: Host CA trust disabled
-- **WHEN** the runtime image is built without host CA trust
-- **THEN** the download verifies only against the image's CA certificates
-
-#### Scenario: Tampered artifact
-- **WHEN** the downloaded artifact does not match the recorded SHA-512
-- **THEN** the build fails, whatever CA bundle was used
-
 ### Requirement: Separate runtime and session engine images
+The runtime image and the session container engine image SHALL remain separate images with distinct inputs and lifecycles. The engine image name SHALL derive from the profile's `images.agent` with the `-engine` suffix, and setup SHALL prepare it without modifying the runtime image. Runtime builds SHALL remain independent of the session engine image. A missing engine image SHALL stop an engine-required launch with setup guidance or the engine opt-out.
 
-The runtime image selection SHALL continue to apply to the agy or shell container. Sessions that require a container engine SHALL use a separate prepared engine image. A missing engine image SHALL stop an engine-required launch with setup guidance.
-
-#### Scenario: Runtime image is overridden
-
-- **WHEN** HULL_COBALT_IMAGE selects a custom runtime and a session uses an installed image toolchain
-- **THEN** the session uses the requested runtime and starts its engine from the separate prepared engine image
+#### Scenario: Derived engine image name
+- **WHEN** guided setup prepares the session container engine for a profile
+- **THEN** setup builds and records the profile's engine image without modifying its agent image
 
 #### Scenario: Required engine image is missing
+- **WHEN** a session starts without the engine opt-out and the engine image is missing
+- **THEN** the launch stops with guidance to rerun setup or set the engine opt-out, before the application starts
 
-- **WHEN** a session starts without `HULL_COBALT_ENGINE=0` and the configured or default engine image is missing
-- **THEN** the launch stops with guidance to rerun setup or set `HULL_COBALT_ENGINE=0`, before the application starts
+### Requirement: A terminal editor is available in the runtime image
+The runtime image SHALL provide the `nano` terminal editor through the `nano` command.
+
+#### Scenario: Invoke nano
+- **WHEN** a user runs `nano --version` in a container started from the runtime image
+- **THEN** nano reports its version and exits successfully
+
+### Requirement: Bubblewrap is available in the runtime image
+The runtime image SHALL provide Bubblewrap through the `bwrap` command.
+
+#### Scenario: Invoke Bubblewrap
+- **WHEN** a user runs `bwrap --version` in a container started from the runtime image
+- **THEN** Bubblewrap reports its version and exits successfully
+
+### Requirement: Pinned input updates follow explicit maintenance
+Documentation SHALL describe the update procedure:
+- change the recorded versions or base digest;
+- rebuild with exact `HULL_COBALT_MAINTENANCE=1`;
+- rerun setup or qualification;
+- record the outcome in the validation record.
+
+Runtime sessions SHALL NOT update the pinned inputs.
+
+#### Scenario: Maintainer updates a pinned input
+- **WHEN** a maintainer follows the documented procedure to move to a new base digest
+- **THEN** the procedure requires maintenance authorization for the build, a dated validation entry and requalification of restricted installations
+
+### Requirement: Python 3 is available in the runtime image
+The runtime image SHALL provide the Python 3 interpreter through the `python3` command.
+
+#### Scenario: Invoke Python 3
+- **WHEN** a user runs `python3 --version` in a container started from the runtime image
+- **THEN** the Python 3 interpreter reports its version and exits successfully
+
+### Requirement: The image working directory exists in a layer
+Every `WORKDIR` in the runtime image recipe SHALL name a directory that an earlier build step creates, so that the engine never creates or changes the ownership of the working directory when a container starts.
+
+#### Scenario: Session on a host with a domain UID
+- **WHEN** a container starts from the runtime image as a caller whose UID cannot be used for an engine-side chown under `--userns=keep-id`
+- **THEN** it does not fail on the image working directory
+
+#### Scenario: Missing directory is rejected by tests
+- **WHEN** the recipe declares a `WORKDIR` that no earlier build step creates
+- **THEN** the credential-free unit suite fails naming the directory
+
+### Requirement: The runtime image sets the default editor
+The runtime image SHALL set the `EDITOR` and `VISUAL` environment variables to `nano`, so commands that open an editor use it without further configuration.
+
+#### Scenario: Editor variables inside the container
+- **WHEN** a user runs `echo "$EDITOR" "$VISUAL"` in a container started from the runtime image
+- **THEN** both values are `nano`
+
+#### Scenario: Host editor is not forwarded
+- **WHEN** the host sets `EDITOR` to an editor that the runtime image does not provide
+- **THEN** the container still sets `EDITOR` and `VISUAL` to `nano`

@@ -1,5 +1,38 @@
 # Validation record
 
+## Spec alignment with the reference (2026-12-23)
+
+**Change:** `align-wrapper-specs` in `hull-core`.
+
+**Plan counts.** Before: 224 `before` items (91 different, 74 missing, 53 extra, 6 missing capabilities) and 2 `range` items. After: no `before` items and only the two `range` items of `align-nested-task-limit` (`session-container-engine` "Nested containers have no default task limit" and "Nested engine defaults and PID-namespace-safe reconciliation").
+
+**Capabilities created:** egress-traffic-log, persistent-state, project-egress-acl, provider-mode-guidance, toolchain-state and wrapper-help.
+
+**Exceptions (`openspec/reference-exceptions.json`):**
+- `container-launcher` "Offline is the default runtime mode" - `omitted`: Antigravity declares authentication methods, so the shared rule defaults to provider mode and `Runtime modes with an offline default` states it.
+- `network-egress` "Destination-binding acceptance evidence" - `omitted`: The requirement states the reference repository's acceptance evidence; wrapper adoptions carry their own validation records.
+- `persistent-state` "Explicit isolated application home" - `variant`: The wrapper's native configuration directory is `.gemini`; its requirement text names that directory.
+- `persistent-state` "Private credential directories" - `variant`: The wrapper's native configuration directory is `.gemini`; its requirement text names that directory.
+- `persistent-state` "Resolved state paths and isolation scope" - `variant`: The wrapper's native configuration directory is `.gemini`; its requirement text names that directory.
+- `persistent-state` "Shared state by default" - `variant`: The wrapper's native configuration directory is `.gemini`; its requirement text names that directory.
+- `runtime-image` "The runtime image starts Bash" - `omitted`: The Antigravity runtime image starts the agent CLI; the wrapper states its image requirements in `container-session`.
+
+**Extras moved:** `network-egress` "Antigravity tools under the outer boundary" to `agent-authentication`; `network-egress` "Measured Google account hosts" to `agent-authentication`; `network-egress` "Other upstreams need named profiles" to `agent-authentication`; `network-egress` "Profile-scoped telemetry exception" to `agent-authentication`; `network-egress` "Separate Google account and Gemini API profiles" to `agent-authentication`; `runtime-image` "Complete documented toolset" to `container-session`; `runtime-image` "Image managed upgrades" to `container-session`; `runtime-image` "Official CLI and compatible Linux runtime" to `container-session`; `runtime-image` "Release artifact download honors the opt-in host CA" to `container-session`; `shared-launcher` "Antigravity session settings from the agent part" to `agent-authentication`; `toolchain-library` "Antigravity session settings win over toolchain variables" to `agent-authentication`.
+
+**Extras deleted or replaced by the reference text:** `container-isolation` "Hardening controls are documented"; `container-isolation` "Sessions drop all capabilities and privilege gains"; `container-isolation` "Sessions have explicit resource budgets"; `container-isolation` "Sessions receive no Podman socket"; `container-isolation` "Terminal-compatible device mounts"; `container-launcher` "Bounded owned session shutdown"; `container-launcher` "Build and invocation preconditions"; `container-launcher` "Cleanup diagnostics preserve primary status"; `container-launcher` "Complete launch engine validation"; `container-launcher` "Interrupted creation is recovered by ownership label"; `container-launcher` "Name collisions are confirmed by ownership"; `container-launcher` "Ownership through interrupted creation"; `container-launcher` "Private state preflight before image operations"; `container-launcher` "Restricted forwarding and secret controls"; `container-launcher` "Rootless lifecycle and identity"; `container-launcher` "Shutdown prerequisite and user guidance"; `container-launcher` "Temporary launch diagnostic cleanup"; `container-launcher` "Terminal independent operation"; `container-launcher` "Transparent wrapper interface"; `container-launcher` "Valid Unix launch endpoint"; `network-egress` "Guard runtime test uses the wrapper's native home"; `network-egress` "Launcher files are protected restricted inputs"; `network-egress` "Mandatory TLS server-name binding"; `network-egress` "Operator-selected runtime modes"; `runtime-image` "Explicit image build inputs"; `runtime-image` "Image working directory exists in the image"; `runtime-image` "Pinned CLI matches the tested policy version"; `runtime-image` "Proxy image acquisition requires maintenance and a digest"; `runtime-image` "Restricted sessions use an immutable runtime image identity"; `runtime-image` "Separate runtime and session engine images"; `runtime-image` "Version updates follow explicit maintenance"; `shared-launcher` "Antigravity agent launcher part"; `shared-launcher` "Antigravity launcher tests cover only Antigravity's part"; `shared-launcher` "Guest storage in the shared core"; `shared-launcher` "Launcher runs on the shared core"; `workspace-mounts` "Dedicated executable scratch and noexec cache"; `workspace-mounts` "Default workspace boundary"; `workspace-mounts` "Explicit parent directory for worktrees"; `workspace-mounts` "Read only system and temporary storage"; `workspace-mounts` "Read-only state"; `workspace-mounts` "Scoped state creation permissions"; `workspace-mounts` "Shared persistent state by default".
+
+**Copies removed from own capabilities:** `container-session` "Restricted launches require current local qualification"; `container-session` "Consistent restricted prerequisite decisions"; `container-session` "Qualification binds agent hardening settings"; `container-session` "Unenforced budgets are announced"; `container-session` "Extra variables forwarded by name"; `container-session` "Leftover delegation opt-in is refused".
+
+**Defects found:** None.
+
+**Checks:**
+- `python3 -I tools/propagate.py ../hull-cobalt hull-ref-22 HEAD` from `hull-core`: 2 requirement work items, both `range`; exit 0.
+- `openspec validate --specs` in `hull-cobalt`: 24 passed, 0 failed.
+- `git diff --check`, `python3 -I ../hull-core/tools/legacy-names.py .` and a title search for the renamed titles outside `openspec/changes/archive/`: passed. The shared `tests/windows/shim_tests.ps1` keeps the pre-`hull-ref-23` test labels until the adoption.
+- `python3 -I .github/scripts/privacy.py check --ref refs/heads/align-wrapper-specs`: passed.
+
+No runner mode covers these specification and document changes.
+
 ## Real-account checks (2026-12-23)
 
 The operator reported that they tested every version of `hull-cobalt` pushed

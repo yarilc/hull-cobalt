@@ -28,7 +28,7 @@ Restricted modes SHALL use the distribution's own Unix launch service.
 - **AND** the release contains the bootstrap and the helper as protected files
 
 ### Requirement: Machine distribution and user selection
-The entry SHALL target the shared dedicated `hull` Podman Machine by default (overrideable via `<P>_WINDOWS_MACHINE`), require both `podman.exe` and `wsl.exe`, and resolve the machine's WSL distribution name and non-root user via `podman machine inspect`. `<P>_WSL_DISTRO` MAY override the WSL distribution name and `<P>_WSL_USER` overrides the user account. It SHALL refuse any machine, distribution, or user name outside letters, digits, `.`, `_` and `-`. On an ordinary launch, a missing machine, distribution, or user SHALL stop with status 1 and guidance to run `--hull-setup` (or check `<P>_WSL_USER`).
+The entry SHALL target the dedicated `hull` Podman Machine by default (overrideable via `<P>_WINDOWS_MACHINE`), require `podman.exe` and `wsl.exe`, and resolve the WSL distribution and non-root user via `podman machine inspect`, with `<P>_WSL_DISTRO` and `<P>_WSL_USER` overrides. It SHALL refuse any machine, distro, or user name that does not start with an alphanumeric character, contains `..`, or uses characters outside ASCII letters, digits, `.`, `_`, and `-`.
 
 #### Scenario: Default machine
 - **WHEN** neither `<P>_WINDOWS_MACHINE` nor `<P>_WSL_DISTRO` nor `<P>_WSL_USER` is set
@@ -43,7 +43,7 @@ The entry SHALL target the shared dedicated `hull` Podman Machine by default (ov
 - **THEN** the entry exits with status 1 naming the user and the distribution
 
 #### Scenario: Invalid name
-- **WHEN** `<P>_WINDOWS_MACHINE`, `<P>_WSL_DISTRO`, or `<P>_WSL_USER` contains a space or a quote
+- **WHEN** `<P>_WINDOWS_MACHINE`, `<P>_WSL_DISTRO`, or `<P>_WSL_USER` contains a space, a quote, a leading `-`, or `..`
 - **THEN** the entry exits with status 1 before running `podman.exe` or `wsl.exe`
 
 #### Scenario: Missing podman executable
@@ -71,7 +71,7 @@ Setup, install, and ordinary launches SHALL run only in a WSL distribution start
 - **THEN** the entry prints the Windows part and the machine guidance, exits with status 0, and neither initializes nor starts the machine
 
 ### Requirement: Installation location and missing installation
-The entry SHALL look for the installation at `.local/lib/<name>` under the selected user's home, or at the absolute distribution path in `<P>_WSL_INSTALLATION`. When the installation or its current release is missing, the entry SHALL exit with status 1 and a message naming `<name>.ps1 --hull-setup`, without running setup.
+The entry SHALL locate the installation at `.local/lib/<name>` under the selected user's home or at a validated native Linux distribution path in `<P>_WSL_INSTALLATION` (refusing `..` segments, `/mnt/...` drive paths, and non-native or untrusted directories before executing `bootstrap.sh`). When the installation or its current release is missing, the entry SHALL exit with status 1 naming `<name>.ps1 --hull-setup`, without running setup.
 
 #### Scenario: Machine reset
 - **WHEN** the machine was recreated after setup and the user launches the entry
@@ -80,6 +80,10 @@ The entry SHALL look for the installation at `.local/lib/<name>` under the selec
 #### Scenario: Custom installation directory
 - **WHEN** setup installed into `/home/user/sandbox` and `<P>_WSL_INSTALLATION=/home/user/sandbox` is set
 - **THEN** the launch uses that installation
+
+#### Scenario: Untrusted or drive-backed installation path refused
+- **WHEN** `<P>_WSL_INSTALLATION` contains `..`, starts with `/mnt/`, or resolves to a non-native or group/other-writable directory in WSL
+- **THEN** the entry exits with status 1 without executing `bootstrap.sh`
 
 ### Requirement: Setup from the Windows checkout
 The Windows entry SHALL run basic or advanced setup in the selected dedicated machine's WSL distribution from the checkout or installed copy it was invoked from. Before starting the machine for setup, the entry SHALL prepare and verify `%USERPROFILE%\.config\hull` with strict user-only Windows NTFS ACLs, initialize the dedicated machine if absent, collect the host CA trust choice to configure `--import-native-ca` on the machine, persist shared machine settings in `%USERPROFILE%\.config\hull\machine.json`, forward the host-verified sandbox root into WSL setup, and leave WSL CPU, memory, volumes, and `.wslconfig` unchanged. Each setup option SHALL be used alone and SHALL run interactively. Invalid combinations SHALL fail before `podman.exe` or WSL runs. On success the entry SHALL show how to start sessions from a Windows project directory and stop the machine when no other wrapper session is active.
@@ -101,41 +105,22 @@ The Windows entry SHALL run basic or advanced setup in the selected dedicated ma
 - **THEN** setup copies its inputs from `%LOCALAPPDATA%\Programs\<name>`
 
 ### Requirement: Windows entry help
-`--hull-help` SHALL take precedence over every other argument. The entry SHALL print `HULL_COBALT_WINDOWS_MACHINE`, `HULL_COBALT_WSL_DISTRO`, `HULL_COBALT_WSL_USER`, `HULL_COBALT_WSL_INSTALLATION`, the modes, both setup options and install/uninstall options, then the common wrapper help from its checkout or installed copy. Help SHALL create no state, query no machine or engine, run no `wsl.exe`, and exit 0 whether or not the machine is available.
+`--hull-help` SHALL take precedence over every other argument. The entry SHALL print the Windows variables `<P>_WINDOWS_MACHINE`, `<P>_WSL_DISTRO`, `<P>_WSL_USER` and `<P>_WSL_INSTALLATION`, the supported modes, both setup options and the install and uninstall options, then the common wrapper help from its checkout or installed copy. Help SHALL create no state, query no engine or machine, run no `wsl.exe`, and never initialize or start a machine. It SHALL exit with status 0 whether or not Podman, WSL or the machine are available.
 
 #### Scenario: Help with a machine
-- **WHEN** the user runs `hull-cobalt.ps1 --hull-help` while the machine is already running
-- **THEN** the output contains the Windows variables (including `HULL_COBALT_WINDOWS_MACHINE`), `--hull-install` and `--hull-uninstall`, followed by the wrapper help, and the status is 0
+- **WHEN** the user runs `<name>.ps1 --hull-help` while the machine is already running
+- **THEN** the output contains the Windows variables (including `<P>_WINDOWS_MACHINE`), `--hull-install` and `--hull-uninstall`, followed by the common wrapper help, and the status is 0
 
 #### Scenario: Help without a machine
 - **WHEN** the dedicated machine is not initialized or stopped, or `podman.exe` or `wsl.exe` is unavailable
-- **THEN** the Windows part, both setup options and the wrapper help are printed, no machine is queried, initialized or started, and the status is 0
+- **THEN** the Windows part, both setup options and the common wrapper help are printed, no machine is queried, initialized or started, and the status is 0
 
 #### Scenario: Help from the installed copy
-- **WHEN** the user runs `hull-cobalt --hull-help` from the copy that `--hull-install` created
-- **THEN** the wrapper help comes from that copy
-
-### Requirement: Arguments reach Bash unchanged
-Each argument given to the entry SHALL reach Bash in the session as the same string, in the same order, including empty values, spaces, quotes, backslashes and non-ASCII text. No argument value SHALL appear on the `wsl.exe` command line. Arguments whose encoded form exceeds 32766 characters, the largest value one Windows environment variable carries through WSL on both PowerShell versions, SHALL fail with status 1 before WSL runs. An argument that is a PowerShell array SHALL be refused.
-
-#### Scenario: Quotes and empty values
-- **WHEN** the user runs `<name>.ps1 -c 'printf "<%s>" "$@"' x '' 'a "b" c\'`
-- **THEN** Bash receives `-c`, the script, `x`, an empty string and `a "b" c\` as separate arguments
-
-#### Scenario: Non-ASCII argument
-- **WHEN** an argument contains `è` and an emoji
-- **THEN** Bash receives the same UTF-8 text
-
-#### Scenario: Oversized arguments
-- **WHEN** the encoded arguments exceed 32766 characters
-- **THEN** the entry exits with status 1 naming the limit, and WSL runs nothing
-
-#### Scenario: Unquoted comma
-- **WHEN** the user passes `a,b` unquoted, which PowerShell turns into an array
-- **THEN** the entry exits with status 1 asking to quote the argument
+- **WHEN** the user runs `<name> --hull-help` from the copy that `--hull-install` created
+- **THEN** the common wrapper help comes from that copy
 
 ### Requirement: Environment forwarded by name to the distribution
-The entry SHALL forward to the launcher in the distribution, with unchanged values: validly named `<P>_*` variables except `<P>_WSL_*` and `<P>_WINDOWS_*`; the profile's configuration-directory variable holding a distribution path; its approval-bypass and credential variables; and the names in `<P>_ENV_VARS`. It SHALL forward no other Windows variable, ignore the user's `WSLENV`, never forward a name the distribution environment depends on, and leave the PowerShell session's environment as it was.
+The entry SHALL forward to the launcher in the distribution, with unchanged values: valid `<P>_*` variables except `<P>_WSL_*` and `<P>_WINDOWS_*`; the profile's configuration-directory variable holding a distribution path; its approval-bypass, credential, and `native.forwarded_env` variables; and `<P>_ENV_VARS`. It SHALL forward no other Windows variable, ignore `WSLENV`, block reserved/Podman control names (`CONTAINERS_*`, `PODMAN_*`), and restore the PowerShell environment afterward.
 
 #### Scenario: Launch settings from PowerShell
 - **WHEN** `$env:<P>_MEMORY_LIMIT='2g'` is set in PowerShell
@@ -145,8 +130,12 @@ The entry SHALL forward to the launcher in the distribution, with unchanged valu
 - **WHEN** `<P>_ENV_VARS` is `GH_TOKEN` and `GH_TOKEN` is set in PowerShell
 - **THEN** the session receives `GH_TOKEN` by name under the launcher's forwarding rules
 
+#### Scenario: Profile-declared forwarded variable
+- **WHEN** `agent/profile.json` declares `native.forwarded_env` containing `OPENCODE_` and `$env:OPENCODE_CONFIG_CONTENT` is set in PowerShell
+- **THEN** the launcher in the distribution receives `OPENCODE_CONFIG_CONTENT` with its value unchanged
+
 #### Scenario: Name reserved by the distribution
-- **WHEN** `<P>_ENV_VARS` lists `PATH`
+- **WHEN** `<P>_ENV_VARS` lists `PATH`, `CONTAINERS_CONF`, or `PODMAN_CONNECTIONS_CONF`
 - **THEN** the entry does not forward it and prints one notice naming it
 
 #### Scenario: Credential variable of an authentication method
@@ -292,7 +281,7 @@ On Windows the entry SHALL pass `<P>_NETWORK` unset, `unrestricted`, `offline`, 
 - **THEN** the session starts with `network mode=offline` through the machine's launch service and has no network access
 
 #### Scenario: Provider session
-- **WHEN** setup prepared provider networking in the machine
+- **WHEN** an agent wrapper's setup prepared provider networking in the machine
 - **THEN** the session starts with `network mode=provider` and reaches approved provider hosts through CONNECT and active dependency repositories through the read-only mirror
 
 #### Scenario: Restricted mode without a prepared installation
@@ -301,7 +290,7 @@ On Windows the entry SHALL pass `<P>_NETWORK` unset, `unrestricted`, `offline`, 
 - **AND** the guidance names `<name>.ps1 --hull-setup` from Windows, not the wrapper path in the distribution
 
 #### Scenario: Qualification
-- **WHEN** the user runs `<name>.ps1 --hull-qualify` after a restricted setup
+- **WHEN** the user runs `<name>.ps1 --hull-qualify` after an offline setup
 - **THEN** the fixed qualification runs in the machine and reports its status
 
 #### Scenario: Delegation requested
@@ -313,7 +302,7 @@ On Windows the entry SHALL pass `<P>_NETWORK` unset, `unrestricted`, `offline`, 
 - **THEN** the session has its container engine in the machine and runs the image offline
 
 #### Scenario: Mirror session and qualification
-- **WHEN** setup in the machine prepares mirror networking and the operator invokes the entry to qualify or launch it
+- **WHEN** a wrapper setup in the machine prepares mirror networking and the operator invokes the entry to qualify or launch it
 - **THEN** qualification runs through the machine's normal restricted path and the launched session reports `network mode=mirror`
 - **AND** `--hull-mirror` arguments reach the host management command in the same machine
 
@@ -327,22 +316,14 @@ On Windows the entry SHALL pass `<P>_NETWORK` unset, `unrestricted`, `offline`, 
 - **AND** if the WSL kernel and all other identity fields still match a reusable report, the bootstrap reuses it
 
 ### Requirement: Saved delegation refused
-
 The bootstrap SHALL exit with status 1, before running the managed command, when the release's saved preferences enable Podman delegation, and SHALL ask to rerun setup from Windows, which removes the setting. Saved unrestricted, offline, mirror and provider networking SHALL be accepted.
 
 #### Scenario: Saved delegation
-
-- **WHEN** a release saved delegation, for example because setup ran from a Linux shell in the machine
+- **WHEN** a release saved delegation, for example because setup ran from a Linux session in the machine
 - **THEN** every launch through the entry exits with status 1 before any Podman command, asking to rerun `<name>.ps1 --hull-setup`
 
 #### Scenario: Saved offline networking
-
 - **WHEN** setup from Windows saved offline networking
-- **THEN** the bootstrap runs the managed command
-
-#### Scenario: Saved mirror networking
-
-- **WHEN** setup from Windows saved mirror networking
 - **THEN** the bootstrap runs the managed command
 
 ### Requirement: Shared Windows machine start and stop across sessions
@@ -411,7 +392,7 @@ Both setup modes SHALL display the online logical CPUs and total memory visible 
 - **THEN** it identifies each unavailable value and still shows the WSL configuration guidance
 
 ### Requirement: Entry directory stays outside the writable mounts
-The entry SHALL refuse a launch with status 1, before any engine query, when the workspace mount, after worktree parent selection from the argument or the saved preference, contains or lies inside the entry's directory, `%USERPROFILE%\.config\hull`, or `%LOCALAPPDATA%\hull`. Paths on drive mounts SHALL be compared case-insensitively.
+The entry SHALL refuse a launch with status 1, before any engine query, when the workspace mount, after worktree parent selection from the argument or the saved preference, contains or lies inside the entry's directory, `%USERPROFILE%\.config\hull` or `%LOCALAPPDATA%\hull`. Paths on drive mounts SHALL be compared case-insensitively.
 
 #### Scenario: Launch from the checkout
 - **WHEN** the user launches the entry from its own checkout directory or a subdirectory
@@ -426,7 +407,7 @@ The entry SHALL refuse a launch with status 1, before any engine query, when the
 - **THEN** the launch proceeds
 
 #### Scenario: Different letter case
-- **WHEN** the location is `c:\WORK\Hull-Core` and the checkout is `C:\Work\hull-core`
+- **WHEN** the location is `c:\WORK\Hull-Cobalt` and the checkout is `C:\Work\hull-cobalt`
 - **THEN** the launch is refused
 
 #### Scenario: Writable mount reaches shared machine configuration
@@ -444,7 +425,7 @@ The entry SHALL refuse a launch with status 1, before any engine query, when any
 The Windows entry SHALL print the detailed help of `--hull-toolchain`, `--hull-mirror`, `--hull-acl`, `--hull-netlog` and `--hull-cache` from its checkout or installed copy when the only argument after the command is `help` or `--help`. It SHALL do so with status 0, without running `wsl.exe`, querying or starting a machine, or creating state.
 
 #### Scenario: Toolchain help with the machine stopped
-- **WHEN** the user runs `hull-cobalt.ps1 --hull-toolchain help` while the dedicated machine is stopped
+- **WHEN** the user runs `<name>.ps1 --hull-toolchain help` while the dedicated machine is stopped
 - **THEN** the toolchain help is printed, the machine stays stopped and the status is 0
 
 #### Scenario: Cache help with the machine stopped
@@ -452,5 +433,54 @@ The Windows entry SHALL print the detailed help of `--hull-toolchain`, `--hull-m
 - **THEN** the cache help is printed, no `wsl.exe` or `podman.exe` command runs, the machine stays untouched, and the status is 0
 
 #### Scenario: Help form with extra arguments
-- **WHEN** the user runs `hull-cobalt.ps1 --hull-mirror help npm`
+- **WHEN** the user runs `<name>.ps1 --hull-mirror help npm`
 - **THEN** the entry does not print local help and handles the arguments as an ordinary management command invocation
+
+### Requirement: Arguments reach the session unchanged
+Each argument given to the entry SHALL reach the session application as the same string, in the same order, including empty values, spaces, quotes, backslashes and non-ASCII text. No argument value SHALL appear on the `wsl.exe` command line. Arguments whose encoded form exceeds 32766 characters, the largest value one Windows environment variable carries through WSL on both PowerShell versions, SHALL fail with status 1 before WSL runs. An argument that is a PowerShell array SHALL be refused.
+
+#### Scenario: Quotes and empty values
+- **WHEN** the user runs `<name>.ps1 -c 'printf "<%s>" "$@"' x '' 'a "b" c\'`
+- **THEN** the session application receives `-c`, the script, `x`, an empty string and `a "b" c\` as separate arguments
+
+#### Scenario: Non-ASCII argument
+- **WHEN** an argument contains `è` and an emoji
+- **THEN** the session application receives the same UTF-8 text
+
+#### Scenario: Oversized arguments
+- **WHEN** the encoded arguments exceed 32766 characters
+- **THEN** the entry exits with status 1 naming the limit, and WSL runs nothing
+
+#### Scenario: Unquoted comma
+- **WHEN** the user passes `a,b` unquoted, which PowerShell turns into an array
+- **THEN** the entry exits with status 1 asking to quote the argument
+
+### Requirement: Machine lease contract on Windows
+The Windows machine lease SHALL be a published contract that host tools may join. Its folder SHALL be `%LOCALAPPDATA%\hull\machines\<machine>\`: start and stop transitions hold `lifecycle.lock` open without sharing, and each user of the machine holds its own file in `sessions\` open without sharing, deleted on close, for as long as it uses the machine. Wrappers SHALL treat every such held file as a live user, whichever program holds it.
+
+#### Scenario: Host tool lease keeps the machine running
+- **WHEN** a host tool holds its own file in `sessions\` open and the last wrapper session exits
+- **THEN** the wrapper releases its own session lock and leaves the dedicated machine running
+
+#### Scenario: Host tool console closed abruptly
+- **WHEN** the console of a host tool holding a session lock is closed abruptly, and a wrapper session later exits
+- **THEN** the operating system has released the tool's file, and the wrapper stops the dedicated machine when no other session lock is held
+
+#### Scenario: Host tool lease blocks in-place machine changes
+- **WHEN** a host tool holds a session lock and advanced setup would toggle the dedicated machine's host CA import
+- **THEN** setup refuses as it does for another wrapper session and leaves the machine unchanged
+
+### Requirement: Machine lease documented for host tools on Windows
+The Windows guide SHALL document the machine lease for host tools: the folder, the lock files and how they are opened, the steps to join (lifecycle lock, refusal of another running machine, own session lock, start with `podman.exe` when stopped, lifecycle lock released) and to leave (lifecycle lock, own session lock released, stop when no session lock is held), and that `podman.exe machine` commands run with standard input closed.
+
+#### Scenario: Kit author reads the Windows guide
+- **WHEN** the author of a toolchain kit that builds a local image reads `docs/windows.md`
+- **THEN** it names the lease folder and lock files, the join and leave steps, and the refusals for another running machine and for a missing dedicated machine
+- **AND** it states that a lease held by the tool keeps the machine running for the wrappers, and that the last user to leave stops it
+
+### Requirement: Native Windows --hull-version reporting
+The Windows shim `launcher/windows/core.ps1` SHALL handle `--hull-version` locally on Windows by reading `VERSION` and printing `<name> <version>` without invoking `wsl.exe` or starting the Podman Machine.
+
+#### Scenario: Report version on Windows without starting WSL
+- **WHEN** the operator runs `.\<name>.ps1 --hull-version` or the installed Windows command `<name> --hull-version`
+- **THEN** `core.ps1` prints `<name> <version>` and exits 0 without calling `wsl.exe` or `podman.exe`
