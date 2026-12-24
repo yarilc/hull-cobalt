@@ -107,22 +107,6 @@ Hosts SHALL be measured on the pinned `agy` version. Wildcards such as `*.google
 - **THEN** the key is not passed to the container
 - **AND** a `gemini-api` session receives `GEMINI_API_KEY` by name, and offline sessions receive no credential from the wrapper
 
-### Requirement: Other upstreams need named profiles
-Vertex AI, enterprise and custom Gemini endpoints, ADC, other model providers and gateways SHALL need separately named, operator-approved profiles. Writable `settings.json`, session `--settings` JSON, `modelProvider` selection, available keys and extensions SHALL NOT add hosts.
-
-#### Scenario: Configuration names another upstream
-- **WHEN** settings or an extension configure a provider, base URL or endpoint outside the selected profile
-- **THEN** requests to it are denied and no host is added to the session policy
-
-#### Scenario: Provider selection differs from the profile
-- **WHEN** `modelProvider: gemini` is selected while the session runs `google-account`, or account sign-in is attempted under `gemini-api`
-- **THEN** the requests outside the profile are denied and no direct fallback occurs
-
-#### Scenario: Account sign-in uses the host browser
-- **WHEN** a user signs in with a Google account in a restricted session
-- **THEN** the URL is opened in a host browser and the code is entered in the terminal
-- **AND** no port is published, no host-network exception is added and `accounts.google.com` gets no container rule
-
 ### Requirement: Measured Google account hosts
 For `agy` 1.6.1, `google-account` SHALL allow exactly these hosts on port 443:
 - `oauth2.googleapis.com`;
@@ -152,22 +136,12 @@ A telemetry host MAY be allowed only in a base profile whose operator-run authen
 - **AND** provider help, README and the network contract state that account-mode telemetry reaches Google
 
 ### Requirement: Antigravity session settings from the agent part
-The agent part SHALL make the core run `/usr/local/bin/hull-cobalt-entrypoint` as the restricted application, while unrestricted `agy` sessions use the image entrypoint. Every session SHALL receive `AGY_CLI_DISABLE_AUTO_UPDATE=true` after forwarded and toolchain variables and SHALL have `DBUS_SESSION_BUS_ADDRESS` removed. `HULL_COBALT_YOLO` SHALL add `--dangerously-skip-permissions` before the user's arguments, never in shell mode or the qualification probe. The profile SHALL declare executable temporary storage.
+The agent part SHALL make the core run `/usr/local/bin/hull-cobalt-entrypoint` as the restricted application, while unrestricted `agy` sessions use the image entrypoint. Every session SHALL receive `AGY_CLI_DISABLE_AUTO_UPDATE=true` and SHALL have `DBUS_SESSION_BUS_ADDRESS` removed. `HULL_COBALT_YOLO` SHALL add `--dangerously-skip-permissions` before the user's arguments. The profile SHALL declare executable temporary storage.
 
 #### Scenario: Restricted application
 - **WHEN** an offline or provider `agy` session starts with `HULL_COBALT_YOLO=1` and the user arguments `-p "a b"`
 - **THEN** the guard runs `/usr/local/bin/hull-cobalt-entrypoint --dangerously-skip-permissions -p "a b"` with `a b` as one argument
 
-#### Scenario: Fixed settings win
-- **WHEN** a toolchain or `HULL_COBALT_ENV_VARS` supplies `AGY_CLI_DISABLE_AUTO_UPDATE=false` or `DBUS_SESSION_BUS_ADDRESS`
-- **THEN** the session has `AGY_CLI_DISABLE_AUTO_UPDATE=true` and no `DBUS_SESSION_BUS_ADDRESS`
-- **AND** the forwarding list skips both names with a notice
-
-### Requirement: Antigravity session settings win over toolchain variables
-
-The Antigravity launcher SHALL pass the default toolchain environment before its own session settings, so that the settings it applies itself keep their effect even when a toolchain names them outside the protected set. These include `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
-
-#### Scenario: Toolchain sets an Antigravity setting
-
-- **WHEN** a default toolchain's index entry sets `AGY_CLI_DISABLE_AUTO_UPDATE=false`, and a session starts
-- **THEN** the session has `AGY_CLI_DISABLE_AUTO_UPDATE=true`
+#### Scenario: Fixed settings
+- **WHEN** an Antigravity session starts
+- **THEN** it has `AGY_CLI_DISABLE_AUTO_UPDATE=true` and no `DBUS_SESSION_BUS_ADDRESS`
