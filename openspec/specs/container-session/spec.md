@@ -6,7 +6,7 @@ Admit Antigravity sessions only with an explicit network mode, and require a cur
 
 ## Requirements
 
-### Requirement: Case-insensitive YOLO environment values
+### Requirement: Antigravity YOLO flag
 `HULL_COBALT_YOLO` SHALL add `--dangerously-skip-permissions` before an `agy` session's unchanged user arguments when enabled.
 
 #### Scenario: Enabled YOLO
