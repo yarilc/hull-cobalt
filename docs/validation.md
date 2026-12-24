@@ -1,5 +1,32 @@
 # Validation record
 
+## Change: `polish-align-wrapper-specs-followups` (2026-12-24)
+
+**Edit.** `openspec/specs/container-session/spec.md` line 9 renames the
+requirement title "Case-insensitive YOLO environment values" to "Antigravity
+YOLO flag"; text and scenarios are unchanged. Fix commit: `43b469f` on
+`polish-align-wrapper-specs-followups`.
+
+**Session.** Linux `aarch64`, kernel `7.2.11-300.fc45.aarch64`, host Python
+3.11.2, workspace on `virtiofs`, rootless Podman server 6.2.1 with client 4.3.1
+(`cgroupfs`) over TCP (`CONTAINER_HOST=tcp://127.0.0.1:2375`). The alignment
+module ran through a prepared script; its log was read directly.
+
+| Check | Result |
+| --- | --- |
+| `git diff d7e80ab HEAD` | One line changed in `openspec/specs/container-session/spec.md`. |
+| `openspec validate --specs` | Passed: 24 specs, 0 failed. |
+| `openspec validate container-session --type spec --strict` | Passed: specification is valid. |
+| `tests.test_alignment` | Passed: 30 tests, OK. |
+| `git grep -n "Case-insensitive YOLO environment values" -- openspec/specs` | No matches in current specs (historical archives unchanged). |
+| `python3 -I ../hull-core/tools/legacy-names.py .` | Passed. |
+| `git diff --check d7e80ab HEAD` | Passed. |
+| `python3 -I .github/scripts/privacy.py check --ref refs/heads/polish-align-wrapper-specs-followups` | Passed. |
+
+**Follow-up.** At the wrapper's `hull-ref-23` adoption, its checklist renders
+the new `docs/security.md` text; the wrapper's rendered guide stays untouched
+in this change.
+
 ## Change: `fix-wrapper-netlog-runtime-cleanup` (2026-12-24)
 
 **Cause.** Since `hull-ref-13`, a provider session keeps its traffic log under
