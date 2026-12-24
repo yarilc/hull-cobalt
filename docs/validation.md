@@ -54,6 +54,25 @@ No runner mode covers these specification and document changes.
 
 No runner mode covers these specification and document changes.
 
+### Warning fixes after verification (2026-12-24)
+
+**Housekeeping.** Branch `align-wrapper-specs-warnings` from `main`. Product specs take the reference texts of group 13: `runtime-image` "The runtime image home and working directory" and "The runtime image provides the common toolset" added, "The runtime image sets the default editor" removed, and `container-launcher` "Session containers carry one ownership label" added with `io.hull-cobalt` names.
+
+**Revised own-capability decisions.**
+- `container-session` "Complete documented toolset" supersedes the 10.2 decision `agent rule` with `split`: common toolset packages, Python 3, Bubblewrap and `nano` are `runtime-image` requirements; no OpenSpec CLI and the pinned base are `runtime-image` "Runtime image inputs are pinned"; the requirement keeps the Google CLI's extra dependencies (`gzip`, `libc6`, `libgcc-s1`, `libstdc++6`, `openssl`) and the absence of D-Bus and GNOME keyring.
+- `container-session` "Runtime image entrypoint and home" becomes "Runtime image entrypoint" (supersedes the entrypoint requirement added after the 10.2 list): it states only `/usr/local/bin/hull-cobalt-entrypoint`; `Containerfile` sets no configuration variable (the shared launcher sets `HULL_COBALT_CONFIG_DIR`), and `runtime-image` "The runtime image home and working directory" states the home and working directory.
+
+**Exceptions edited.** `runtime-image` "The runtime image starts Bash" carries the new digest `f35bfa64762ef87e6b6ba51e443bcbd08c8c2741ce2171fbb33c13501cc1c855` and names `container-session` "Runtime image entrypoint".
+
+**Checks.**
+- `python3 -I tools/propagate.py ../hull-cobalt hull-ref-22 HEAD` from `hull-core`: `requirement work: 2`, both `range` (`session-container-engine` "Nested containers have no default task limit" and "Nested engine defaults and PID-namespace-safe reconciliation", both missing); no stale, unknown or unneeded exception.
+- `openspec validate --specs`: 24 passed, 0 failed.
+- `git diff --check`, `python3 -I ../hull-core/tools/legacy-names.py .` and the title and sentence search outside archive and validation record: passed.
+- Image check: each `runtime-image` product requirement that names an image fact and the own entrypoint requirement match `Containerfile`; "The runtime image starts Bash" is declared `omitted`.
+- `python3 -I .github/scripts/privacy.py check --ref refs/heads/align-wrapper-specs-warnings`: passed.
+
+No runner mode covers these specification and document changes.
+
 ## Real-account checks (2026-12-23)
 
 The operator reported that they tested every version of `hull-cobalt` pushed
