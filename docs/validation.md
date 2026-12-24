@@ -33,6 +33,27 @@
 
 No runner mode covers these specification and document changes.
 
+### Fixes after verification (2026-12-24)
+
+**Housekeeping.** Branch `align-wrapper-specs-fixes` from `main`. Product specs take the reference texts of group 10: "Transparent invocation and terminal handling", the renamed "Runtime modes with a profile default", and the seven requirements added to `container-launcher`, `network-egress` and `shared-launcher` ("Approval bypass preference validation", "Launch verification boundaries are documented", "Workspace-index container names", "Owned container identity evidence", "Interrupted creation reconciliation", "Agent session settings win over toolchain variables" and "Other provider upstreams need named profiles").
+
+**Own-capability decisions.**
+- **Removed restatements:** `agent-authentication` "Other upstreams need named profiles" (`network-egress/Other provider upstreams need named profiles`) and "Antigravity session settings win over toolchain variables" (`shared-launcher/Agent session settings win over toolchain variables`); `container-session` "Explicit network mode admission" (`network-egress/Runtime modes with a profile default`, `container-launcher/Missing offline installation directs to setup`), "Session environment is fixed by the launcher" and "Shell mode passes its arguments" (`container-launcher/Transparent invocation and terminal handling`, `container-launcher/Extra variables forwarded by name`), "Session name and init process" (`container-launcher/Owned container lifecycle`), "Read-only engine queries are bounded" (`container-launcher/Verified launch engine`), "First-user setup guidance" (`container-launcher/First-user setup and migration guidance`), "Preserve Podman verification response boundaries" (`container-launcher/Single-record launch verification response`) and "Document verification input boundaries" (`container-launcher/Launch verification boundaries are documented`).
+- **Split:** `agent-authentication` "Antigravity session settings from the agent part" keeps the entrypoint, `AGY_CLI_DISABLE_AUTO_UPDATE`, removed `DBUS_SESSION_BUS_ADDRESS`, `HULL_COBALT_YOLO` flag and executable temporary storage; ordering and forwarded-variable protection are in `shared-launcher/Agent session settings win over toolchain variables` and `container-launcher/Extra variables forwarded by name`. `container-session` "Case-insensitive YOLO environment values" keeps `HULL_COBALT_YOLO` adding `--dangerously-skip-permissions` and native-argument behavior; boolean validation, shell/probe exclusion, documentation and the boundary are in `container-launcher/Approval bypass preference validation`, `container-isolation/Shell options do not weaken the network boundary` and `container-launcher/Leftover delegation opt-in is refused`.
+- **Agent rules kept:** `agent-authentication` "Desktop independent account login", "Persistent credentials and logout", "Explicit API key forwarding", "Antigravity tools under the outer boundary", "Separate Google account and Gemini API profiles", "Measured Google account hosts" and "Profile-scoped telemetry exception"; `container-session` "Official CLI and compatible Linux runtime", "Complete documented toolset", "Image managed upgrades" and "Release artifact download honors the opt-in host CA".
+- **Entrypoint requirement added:** `container-session` "Runtime image entrypoint and home" states `/usr/local/bin/hull-cobalt-entrypoint`, `/hull-home` and `HULL_COBALT_CONFIG_DIR=/hull-home/.gemini` from `Containerfile` and the profile.
+
+**Exception reasons edited.** `container-launcher` "Offline is the default runtime mode" names "Runtime modes with a profile default". `runtime-image` "The runtime image starts Bash" names `container-session` "Runtime image entrypoint and home".
+
+**Checks.**
+- `python3 -I tools/propagate.py ../hull-cobalt hull-ref-22 HEAD` from `hull-core`: `requirement work: 2`, both `range` (`session-container-engine` "Nested containers have no default task limit" and "Nested engine defaults and PID-namespace-safe reconciliation", both missing).
+- `openspec validate --specs`: 24 passed, 0 failed.
+- `git diff --check`, `python3 -I ../hull-core/tools/legacy-names.py .` and the title search outside archive and validation record: passed.
+- `python3 -I .github/scripts/privacy.py check --ref refs/heads/align-wrapper-specs-fixes`: passed.
+- Own-capability check: no restatement remains; each split states only the agent's part; an own requirement states the `/usr/local/bin/hull-cobalt-entrypoint` entrypoint of `Containerfile`.
+
+No runner mode covers these specification and document changes.
+
 ## Real-account checks (2026-12-23)
 
 The operator reported that they tested every version of `hull-cobalt` pushed
