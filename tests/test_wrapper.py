@@ -181,6 +181,20 @@ class WrapperTests(unittest.TestCase):
         self.assertIn('GEMINI_API_KEY', self.environment(create))
         self.assertNotIn('host-key', ' '.join(create))
 
+    def test_unrestricted_godebug_is_only_forwarded_by_name(self):
+        sentinel = 'host-only-tlsechgrease=1'
+        result = self.run_wrapper('-p', 'x', GODEBUG=sentinel)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        create = self.agent_create()
+        self.assertFalse(any(e == 'GODEBUG' or e.startswith('GODEBUG=') for e in self.environment(create)))
+        result = self.run_wrapper('-p', 'x', GODEBUG=sentinel, HULL_COBALT_ENV_VARS='GODEBUG')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        create = self.agent_create()
+        environment = self.environment(create)
+        self.assertIn('GODEBUG', environment)
+        self.assertFalse(any(e.startswith('GODEBUG=') for e in environment))
+        self.assertNotIn(sentinel, ' '.join(create))
+
 
 class RestrictedTests(WrapperTests):
     """Inspect restricted launch arguments through a synthetic installation."""
@@ -309,6 +323,40 @@ class RestrictedTests(WrapperTests):
     test_unrestricted_sessions_use_the_image_entrypoint = None
     test_fixed_settings_win_over_toolchain_and_forwarded_variables = None
     test_unrestricted_api_key_only_by_explicit_name = None
+    test_unrestricted_godebug_is_only_forwarded_by_name = None
+
+    def test_restricted_sessions_pass_godebug_without_grease_ech(self):
+        cases = ((self.run_offline, {}, 'offline'), (self.run_mirror, {}, 'mirror'),
+                 (self.run_provider, {'profile': 'google-account'}, 'provider-google-account'),
+                 (self.run_provider, {'profile': 'gemini-api'}, 'provider-gemini-api'))
+        sentinel = 'host-only-tlsechgrease=1'
+        for run, options, label in cases:
+            for shell in (False, True):
+                with self.subTest(mode=label, shell=shell):
+                    args = ('--hull-shell', '-c', 'true') if shell else ('-p', 'x')
+                    result = run(*args, **(options | {'GODEBUG': sentinel}))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    create = self.agent_create()
+                    environment = self.environment(create)
+                    self.assertEqual([e for e in environment if e == 'GODEBUG' or e.startswith('GODEBUG=')],
+                                     ['GODEBUG=tlsechgrease=0'])
+                    self.assertNotIn(sentinel, ' '.join(create))
+
+    def test_restricted_godebug_wins_over_toolchain_and_forwarding(self):
+        self.toolchain_index([{'name': 'go', 'path': ['/toolchains/go/bin'],
+                               'env': {'GODEBUG': 'tlsechgrease=1'}}])
+        for run, _ in self.restricted_modes():
+            with self.subTest(mode=run.__name__):
+                result = run('-p', 'x', GODEBUG='host-only-tlsechgrease=1', HULL_COBALT_ENV_VARS='GODEBUG')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                create = self.agent_create()
+                environment = self.environment(create)
+                values = [e for e in environment if e.startswith('GODEBUG=')]
+                self.assertIn('GODEBUG=tlsechgrease=1', values)
+                self.assertEqual(values[-1], 'GODEBUG=tlsechgrease=0')
+                self.assertNotIn('GODEBUG', environment)
+                self.assertNotIn('host-only-tlsechgrease=1', ' '.join(create))
+                self.assertIn('HULL_COBALT_ENV_VARS: skipping GODEBUG', result.stderr)
 
 
 if __name__ == '__main__':

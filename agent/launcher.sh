@@ -31,7 +31,11 @@ AGENT_CREDENTIALS=(gemini-api=GEMINI_API_KEY google-account=)
 AGENT_POLICY_HOSTS=("gemini-api=generativelanguage.googleapis.com" "google-account=oauth2.googleapis.com cloudcode-pa.googleapis.com daily-cloudcode-pa.googleapis.com www.googleapis.com aicode.googleapis.com www.gstatic.com play.googleapis.com")
 # Fixed settings follow toolchain and forwarded variables, so they win.
 AGENT_SESSION_ENV=(AGY_CLI_DISABLE_AUTO_UPDATE=true)
-AGENT_RESTRICTED_ENV=()
+# agy 1.6.1 (Go 1.28) sends TLS 1.3 GREASE ECH (0xfe0d) by default, which the
+# trusted CONNECT proxy rejects with tls-ech. Disable GREASE ECH in restricted
+# sessions (provider and mirror tunnel grants); unrestricted sessions keep Go's
+# default.
+AGENT_RESTRICTED_ENV=(GODEBUG=tlsechgrease=0)
 AGENT_PROVIDER_ENV=()
 # No D-Bus session or keyring: agy keeps account tokens in its state files.
 AGENT_UNSET_ENV=(DBUS_SESSION_BUS_ADDRESS)

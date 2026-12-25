@@ -159,10 +159,18 @@ In provider mode only `gemini-api` forwards `GEMINI_API_KEY`; offline and
 `google-account` forward none. Unrestricted mode keeps forwarding
 `GEMINI_API_KEY`.
 
-## Optional traffic and client behavior (measured on 1.5.3)
+## Optional traffic and client behavior (measured on 1.5.3 and 1.6.1)
 
 - `AGY_CLI_DISABLE_AUTO_UPDATE=true` is set after forwarding; `agy` logs that
   auto-update is disabled.
+- `agy` 1.6.1 (Go 1.28) sends a TLS 1.3 GREASE ECH extension (`0xfe0d`) by
+  default; the trusted CONNECT proxy rejects it with `tls-ech`, because
+  passive inspection cannot distinguish GREASE ECH from real ECH hiding another
+  server name, and stripping it would break the TLS 1.3 transcript. Restricted
+  sessions therefore set `GODEBUG=tlsechgrease=0` after toolchain and forwarded
+  variables so `agy` uses a supported non-ECH configuration; `unrestricted`
+  sessions leave `GODEBUG` unset, and the proxy's ECH and server-name checks
+  stay unchanged.
 - Telemetry goes to `play.googleapis.com/log` even with the
   `telemetryEnabled: false` setting, and no environment control was found. The
   proxy denies it under `gemini-api`. Under `google-account` it is allowed,

@@ -61,6 +61,12 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **`agy` 1.6.1 TLS GREASE ECH in restricted sessions.** Restricted sessions
+  set `GODEBUG=tlsechgrease=0` so `agy` (Go 1.28) no longer sends GREASE ECH
+  (`0xfe0d`) that the trusted proxy rejects with `tls-ech`. Unrestricted
+  sessions keep Go's default, and proxy ECH and server-name enforcement is
+  unchanged. Existing installations must refresh their protected installation
+  and requalify; no runtime image rebuild is needed.
 - **Session engine in the setup guide.** `docs/setup.md` states that every
   session runs the container engine unless `HULL_COBALT_ENGINE=0`, and that
   sessions on an image store not yet rebuilt start their engine without the

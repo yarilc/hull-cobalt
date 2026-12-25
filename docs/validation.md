@@ -1,5 +1,60 @@
 # Validation record
 
+## Change: `disable-grease-ech-in-restricted-sessions` (2026-12-25)
+
+**Change.** `agent/launcher.sh` sets
+`AGENT_RESTRICTED_ENV=(GODEBUG=tlsechgrease=0)` so `agy` 1.6.1 (Go 1.28)
+does not send TLS 1.3 GREASE ECH (`0xfe0d`), which the trusted CONNECT proxy
+rejects with `tls-ech`; `unrestricted` sessions keep Go's default and the
+proxy's ECH and server-name checks are unchanged. Wrapper tests cover the
+setting in `offline`, `mirror`, `provider`, `--hull-shell`, toolchain/forwarding
+precedence and unrestricted forwarding; `docs/antigravity.md`,
+`docs/network-contract.md` and `CHANGELOG.md` document the behavior. No shared
+file (`network/`, `setup/`, `launcher/`, `.github/`), product spec,
+`openspec/reference-exceptions.json` entry, `agent/profile.json`,
+`Containerfile` or network policy changed. Existing installations need no
+runtime image rebuild: refresh the protected installation (`--hull-setup` or
+managed update) and requalify.
+
+**Session.** Linux `aarch64`, kernel `7.2.11-300.fc45.aarch64`, host Python
+3.11.2, workspace on `virtiofs`, rootless Podman server 6.2.1 with client 4.3.1
+(`cgroupfs`) over TCP (`CONTAINER_HOST=tcp://127.0.0.1:2375`), unrestricted
+with registry access. Test containers ran serially, at most two at once. The
+session UID 501 cannot write the engine-owned test volume, so runner modes used
+a scratch copy of `tests/run-runtime.sh` with `root` set to this checkout and
+`--userns=keep-id --user 1000:1000`; no repository file changed for that. The
+static/alignment suites used a private `0700` temporary directory on `/tmp`
+because copying fixture files to native xfs or virtiofs raises `EACCES` on the
+`security.selinux` extended attributes. Checks that need `AF_UNIX` or isolated
+fixture homes ran in `localhost/docgen:1.1.0` (Python 3.12.3) with a private
+tmpfs `/work`.
+
+**Images built for validation.** Pulled the exact pinned bases and built
+`localhost/hull-cobalt:latest` (`build-inputs-hash`
+`abe5b79b924588839a3ce5941ed98d144470c40a5f70eb3ac51c0bc671e680c7`, image
+`3707e75944857af82ddd7b384ddc2def43650868913d8cebbddf9323995f9b1e`),
+`localhost/hull-cobalt-engine:latest` (`fd723cce3a28...`), and
+`localhost/hull-cobalt-guard-toolchain:development` (`b92fed65ef45...`).
+
+| Check | Result |
+| --- | --- |
+| `python3 -B -m unittest -v tests.test_wrapper` and `tests/run-runtime.sh --wrapper` | Passed: 16 tests, OK, in the built runtime image and in `localhost/docgen:1.1.0`. The three new tests (`test_restricted_sessions_pass_godebug_without_grease_ech`, `test_restricted_godebug_wins_over_toolchain_and_forwarding`, `test_unrestricted_godebug_is_only_forwarded_by_name`) passed. Host Python cannot run the restricted cases in this session: `AF_UNIX` binds are denied and the qualification guest cache lies on `virtiofs`. |
+| `tests.test_launcher` (`localhost/docgen:1.1.0` tmpfs) | 176 tests: 1 skipped; 2 subtest failures in `test_selinux_launch_labels_only_the_directories_it_creates` (`layout='isolated'`, `layout='shared'`) reporting `fixture-shell: toolchain library has no container label on this SELinux host: /work/tmp/...`. The same two subtests fail on a `main` baseline. |
+| `tests.test_setup` and `tests.test_setup_wrapper` (`localhost/docgen:1.1.0` tmpfs) | Together with `tests.test_wrapper`: 166 tests (16 wrapper + 135 setup + 15 setup wrapper). One failure: `test_selinux_smoke_labels_only_its_disposable_workspace (selinux=True)` expected `label_for_containers` once, called 0 times because the tmpfs fixture already has the container file label; the `main` baseline has 135 setup tests and the same single failure. `tests.test_setup_wrapper` passed: 15 tests, OK. |
+| Static, alignment and packaging suites | Passed: `tests.test_alignment`, `tests.test_reference_copy`, `tests.test_agent_profile`, `tests.test_image_pins`, `tests.test_release_packaging` — 127 tests, OK. |
+| Isolated `tests/test_network_runtime.py` discovery | Passed: `python3 -I -B -m unittest discover -s tests -p test_network_runtime.py -v` — 8 tests, OK (7 skipped, runtime opt-in disabled). |
+| Compilation | Passed: `compile()` in memory for `tests/test_wrapper.py` and `tests/test_network_runtime.py` on host Python 3.11.2 and in cached Rocky Linux 9 image `459155a169a0` (Python 3.9.25). |
+| Lint, render and OpenSpec checks | Passed: `bash -n agent/launcher.sh`; `bash ../hull-core/tools/shellcheck.sh .` (pulled pinned ShellCheck 0.12.0 image, no warnings); `python3 -I ../hull-core/tools/render_docs.py --check --target . --tag hull-ref-23`; `python3 -I ../hull-core/tools/legacy-names.py .`; `openspec validate disable-grease-ech-in-restricted-sessions --strict`; `git diff --check`. |
+| `tests/run-runtime.sh --qualification -k QualificationContracts` | Passed: 54 tests, OK (unit contract cases fit the two-container limit). |
+| Default runtime mode selection `tests/run-runtime.sh -k test_image_smoke` | Passed: 1 test, OK. |
+| Selected network mode `tests/run-runtime.sh --network -k test_cli_credentials_and_optional_controls_both_state_modes -k test_actual_agy_tool_with_synthetic_gemini_api` | Failed in qualification before either test body ran: `status=qualification-required: the qualification container engine did not answer as a rootless engine`. A direct engine probe gives the session reason: `/usr/bin/newuidmap ... write to uid_map failed: Operation not permitted` and `cannot set up namespace using "/usr/bin/newuidmap": exit status 1`. The two provider sessions would also require three containers at once (runner, proxy and agent), above the two-container limit. |
+| Unavailable runner modes and checks | `--network` runtime cases, `SessionEngineTests` and engine qualification cases need the unavailable nested session engine (`newuidmap` `Operation not permitted`); `QualificationRuntime` (6 cases), provider setup cases and concurrent/multi-session runtime cases need three containers at once (runner, peer/session and proxy/agent) or the session engine; `--setup-runtime` smoke starts the session engine and fails for the same `newuidmap` reason. |
+
+Follow-up after closure:
+
+- Refresh the protected `hull-cobalt` installation on each operator host (`--hull-setup` or managed update) to requalify with the updated `agent/launcher.sh`, then verify an authenticated `google-account` provider session (eligibility check and model request) with `agy` 1.6.1 without passing `GODEBUG` manually.
+- Run the deferred runner modes (`--network`, including `test_cli_credentials_and_optional_controls_both_state_modes` and `test_actual_agy_tool_with_synthetic_gemini_api`; `--qualification` runtime cases; `--setup-runtime`; full default and engine runtime cases) on WSL or the macOS Podman Machine at the next host run.
+
 ## Adoption of `hull-ref-23`: 2026-12-24
 
 **Adopted.** `hull-core` tag `hull-ref-23`, commit `b9ec8a27b70bf455a633b19f6da928484fff8e1b`, from `hull-ref-22`. The [reference validation](https://github.com/yarilc/hull-core/blob/b9ec8a27b70bf455a633b19f6da928484fff8e1b/docs/validation.md#tag-hull-ref-23-2026-12-24) holds the reference's checks. The adoption checklist used map SHA-256 `cb047a9eefdcef2cdc775d60e9a3c0f0b225b730ad78e720bc8b85a438baa66b`.
