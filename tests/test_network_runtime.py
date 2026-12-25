@@ -439,9 +439,11 @@ sys.exit(37)
         _, environment = self.provider_fixture()
         keys = {'GEMINI_API_KEY': 'synthetic-g', 'GOOGLE_API_KEY': 'synthetic-other',
                 'HTTPS_PROXY': 'http://host-proxy.invalid:3128', 'AGY_CLI_DISABLE_AUTO_UPDATE': 'false',
-                'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/user/1000/bus', 'SSL_CERT_FILE': '/etc/hosts'}
+                'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/user/1000/bus', 'SSL_CERT_FILE': '/etc/hosts',
+                'GODEBUG': 'tlsechgrease=1'}
         protected = ('test "$AGY_CLI_DISABLE_AUTO_UPDATE" = true; test -z "${DBUS_SESSION_BUS_ADDRESS+x}"; '
-                     'test -z "${SSL_CERT_FILE+x}"; test "$HULL_COBALT_CONFIG_DIR" = /hull-home/.gemini')
+                     'test -z "${SSL_CERT_FILE+x}"; test "$GODEBUG" = tlsechgrease=0; '
+                     'test "$HULL_COBALT_CONFIG_DIR" = /hull-home/.gemini')
         for state in ('', self.env['HULL_COBALT_STATE_DIR']):
             for profile, credential in (('controlled-test', None), ('google-account', None),
                                         ('gemini-api', 'GEMINI_API_KEY')):

@@ -147,6 +147,25 @@ This finding applies to the tested versions and environment. Recheck internal
 sandbox compatibility after relevant CLI or engine updates; see the evidence
 and accepted limitation in [docs/validation.md](validation.md).
 
+## TLS GREASE ECH compatibility
+
+`agy` 1.6.1 is built with Go 1.28 and sends a TLS 1.3 GREASE Encrypted Client
+Hello extension (`0xfe0d`, RFC 9849 section 6.2) by default. The trusted
+CONNECT proxy rejects any ClientHello carrying ECH or GREASE ECH with
+`tls-ech`, because a passive non-intercepting proxy cannot distinguish GREASE
+ECH from real ECH hiding another server name without weakening destination-name
+binding.
+
+Restricted sessions (`offline`, `mirror` including tunnel grants, and
+`provider`, including `--hull-shell`) set `GODEBUG=tlsechgrease=0` after
+toolchain and forwarded variables, so `agy` uses a supported non-ECH TLS
+configuration. `unrestricted` sessions leave `GODEBUG` unset and keep Go's
+default; listing `GODEBUG` in `HULL_COBALT_ENV_VARS` forwards the caller's value
+by name only in unrestricted sessions, while restricted sessions skip it with a
+notice. The proxy's `tls-ech` rejection and mandatory server-name binding are
+unchanged. Existing installations need no runtime image rebuild, only a
+refreshed protected installation and requalification.
+
 ## Telling the agent
 
 The wrapper never edits `GEMINI.md`, `AGENTS.md` or other instruction files.
