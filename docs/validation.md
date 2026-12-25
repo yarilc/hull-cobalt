@@ -55,6 +55,38 @@ Follow-up after closure:
 - Refresh the protected `hull-cobalt` installation on each operator host (`--hull-setup` or managed update) to requalify with the updated `agent/launcher.sh`, then verify an authenticated `google-account` provider session (eligibility check and model request) with `agy` 1.6.1 without passing `GODEBUG` manually.
 - Run the deferred runner modes (`--network`, including `test_cli_credentials_and_optional_controls_both_state_modes` and `test_actual_agy_tool_with_synthetic_gemini_api`; `--qualification` runtime cases; `--setup-runtime`; full default and engine runtime cases) on WSL or the macOS Podman Machine at the next host run.
 
+### Archive, live account verification and hosted CI (2026-12-25)
+
+After `openspec-verify-change` reported no critical issues or warnings, the
+change synchronized `Restricted sessions disable Go GREASE ECH` (4 scenarios)
+into `openspec/specs/agent-authentication/spec.md`, archived to
+`openspec/changes/archive/2026-12-25-disable-grease-ech-in-restricted-sessions/`,
+indexed the new `docs/antigravity.md` section in `agent/readme-notes.md` (with
+`README.md` re-rendered via `render_docs.py --tag hull-ref-23`), passed
+`openspec validate --specs` (24/24), `tests.test_alignment` +
+`tests.test_reference_copy` (60/60), `tests.test_release_packaging` (30/30) and
+`privacy.py check`, and merged into `main` at `1f01fba`
+(`1f01fbaa3fa0c6a02a9f463527d133ad97523d70`, from `a5dd712`).
+
+The operator refreshed their installation and confirmed a live `google-account`
+provider session with `agy` 1.6.1 running with `GODEBUG=tlsechgrease=0` set by
+the launcher (no manual `GODEBUG` override needed). Remaining operator hosts
+still need the same protected-installation refresh and requalification, and the
+deferred host runner modes remain pending.
+
+The user pushed `main` at `1f01fba` (`1f01fbaa3fa0c6a02a9f463527d133ad97523d70`).
+On 2026-12-25, `git ls-remote --heads` over HTTPS confirmed `main` as the only
+published branch on the remote and equal to the local `main`. Through the public
+GitHub API, `actions/workflows/ci.yml/runs?head_sha=<commit>` and
+`actions/runs/<id>/jobs` show the `CI` run
+[`51718326717`](https://github.com/yarilc/hull-cobalt/actions/runs/51718326717)
+(`push` event). It passed on attempt 1: its `verify` job completed with success
+at 2026-12-25T03:43:36Z, with all 12 steps passed and none skipped, including
+the privacy check, static checks, ShellCheck, PSScriptAnalyzer and PowerShell
+shim tests, `Host unit tests` and `Release packaging dry-run`. At the user's
+request, the merged local branch `disable-grease-ech-in-restricted-sessions`
+was deleted after the run passed.
+
 ## Adoption of `hull-ref-23`: 2026-12-24
 
 **Adopted.** `hull-core` tag `hull-ref-23`, commit `b9ec8a27b70bf455a633b19f6da928484fff8e1b`, from `hull-ref-22`. The [reference validation](https://github.com/yarilc/hull-core/blob/b9ec8a27b70bf455a633b19f6da928484fff8e1b/docs/validation.md#tag-hull-ref-23-2026-12-24) holds the reference's checks. The adoption checklist used map SHA-256 `cb047a9eefdcef2cdc775d60e9a3c0f0b225b730ad78e720bc8b85a438baa66b`.
